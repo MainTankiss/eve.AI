@@ -11,7 +11,6 @@
     "addons/playerbots/brain/prompts.js": "b41a2a51186110e45286512beb839999c76b6d7d4a9739d9e4376e0cdaf9f22d",
     "addons/playerbots/brain/providers.js": "327eff22098eb573c412c6ec73d465deeb1dd498b9941c4a36fb21b19611a216",
     "addons/playerbots/compose.override.yaml": "5e53425af497f9234b2f7d597b294c515a795fd2f6f7280e7b7e014d0ca7dac0",
-    "addons/playerbots/dashboard-server.js": "4a4e704f5f659d2551b85a7dd5e98ffea8474ad712c2f9265de18e302ce41d6f",
     "addons/playerbots/dashboard/favicon.svg": "87ae4cb756791688a6df31e27db6d30b01930f6f87748f79a25f5d65c8986252",
     "addons/playerbots/dashboard/index.html": "fbb43acd75b1fb217ed68c914f9280a37b9ac3c8c91aadaddf5055ee2a5df5ae",
     "addons/playerbots/dashboard/js/api.js": "8928b72d6764f3ab93f7c13d62bf3d7a8d5c0540e893be234e46f2097fbc569e",
@@ -50,6 +49,7 @@
     "addons/playerbots/dashboard/js/view-story.js": "41f2809e987213836829d1096a4533152632028ef9c9745efedfe6d4cbf97e8a",
     "addons/playerbots/dashboard/js/view-world.js": "888c6b1daa237e3906c45c4078a409fd5d6ec81a5b24a6b215728802d85eca25",
     "addons/playerbots/dashboard/styles.css": "ec167a9c17c70f4aa36c66237a76ef668c475a41c45b7be43e29247f6342e7ee",
+    "addons/playerbots/dashboard-server.js": "304a460db87802909543c2e06e6a63eabe7bf00e549310f9c221ab3f0f42730e",
     "addons/playerbots/index.js": "a2127c74988f4994061ca61d0f453f35eca7d3f3a2fa301876a44917c5b212d8",
     "addons/playerbots/manifest.json": "9ab945bd7813cc542ac34c9f1e5fc3d2e7023dd31f91be2c938619a1c8b24d42",
     "addons/playerbots/playerbots.py": "f375e4dc136b61ded768214fde7240ce914e8a6be5b334e8d51291e83af41660"
@@ -1129,8 +1129,8 @@
     },
     "server/src/services/playerbots/playerBotIndustryChainRuntime.js": {
       "baseSha256": null,
-      "overlaySha256": "916825daf42f7f81c594ccdeac6c8c1c780678b0852218f52d87b0fa26e2c0bb",
-      "sourceSha256": "916825daf42f7f81c594ccdeac6c8c1c780678b0852218f52d87b0fa26e2c0bb",
+      "overlaySha256": "b9770073ec06d4532a6637fd2793429f7085e3c098eb83d26f6fc449c8c82665",
+      "sourceSha256": "b9770073ec06d4532a6637fd2793429f7085e3c098eb83d26f6fc449c8c82665",
       "subsystem": "playerbots-core"
     },
     "server/src/services/playerbots/playerBotIndustryCycleRuntime.js": {
