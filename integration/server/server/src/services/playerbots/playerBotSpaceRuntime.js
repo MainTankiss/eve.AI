@@ -106,6 +106,10 @@ const ROUTE_SECURITY_COST = Object.freeze({ highsec: 1, lowsec: 3, nullsec: 9 })
 const actorSessions = new Map();
 const registeredActors = new Map();
 const stargateRouteCache = new Map();
+// R16-P34: static route data memoized per system ID for the process lifetime
+// (worldData static tables never invalidate in-process).
+const routeSystemSecurityCache = new Map();
+const routeStargateAdjacencyCache = new Map();
 let desiredConnectedCharacterIDs = new Set();
 let lastConnectionPlan = null;
 const SHUTDOWN_TIMEOUT_MS = 5_000;
@@ -238,10 +242,20 @@ function resolveInterdictionNavigation(scene, entity, target) {
 }
 
 function getSystemRouteSecurity(systemID) {
-  const system = worldData.getSolarSystemByID(Number(systemID));
-  if (!system) return -1;
-  const security = Number(system && system.security);
-  return Number.isFinite(security) ? security : -1;
+  const id = Number(systemID) || 0;
+  if (!id) return -1;
+  // R16-P34: route search re-reads every system's security per hop; system
+  // security is static game data for the process (see worldData comment at
+  // playerBotSpaceRuntime.js top), so memoize per system ID instead of
+  // repeated ensureLoaded() + Map.get() walks. Identical values.
+  const cached = routeSystemSecurityCache.get(id);
+  if (cached !== undefined) return cached;
+  const system = worldData.getSolarSystemByID(id);
+  const security = system
+    ? Number.isFinite(Number(system.security)) ? Number(system.security) : -1
+    : -1;
+  routeSystemSecurityCache.set(id, security);
+  return security;
 }
 
 function routeRiskForSystems(systemIDs = []) {
@@ -272,8 +286,25 @@ function routeSystemCost(systemID) {
   return ROUTE_SECURITY_COST.nullsec;
 }
 
+// R16-P34: worldData.getStargatesForSystem returns a fresh spread copy on
+// every call; topology is static for the process, so memoize per system ID
+// and return the shared frozen array (only ever iterated).
+function getRouteStargatesForSystem(systemID) {
+  const id = Number(systemID) || 0;
+  if (!id) return [];
+  const cached = routeStargateAdjacencyCache.get(id);
+  if (cached) return cached;
+  const gates = Object.freeze([...worldData.getStargatesForSystem(id)]);
+  routeStargateAdjacencyCache.set(id, gates);
+  return gates;
+}
+
+// R16-P32: candidates carry parent/gate/hops instead of copied path
+// arrays (a path copy per hop per candidate was the cold-search cost);
+// the heap/frontier pruning order is unchanged, paths materialize once
+// at the destination.
 function compareRouteCandidates(left, right) {
-  return left.cost - right.cost || left.gates.length - right.gates.length || left.sequence - right.sequence;
+  return left.cost - right.cost || left.hops - right.hops || left.sequence - right.sequence;
 }
 
 function freezeStargateRoute(route) {
@@ -1621,7 +1652,12 @@ function allianceBridgeEdges(allianceID) {
   let edges = null;
   try {
     const links = require("../structure/structureJumpBridgeLinks");
-    const structures = require("../structure/structureState").listStructures({ includeDestroyed: false, refresh: false }) || [];
+    // R16-P28: only scalar fields are read below; peek live rows instead of
+    // deep-cloning every structure (destroyed excluded, as before).
+    const structureState = require("../structure/structureState");
+    const structures = (typeof structureState.peekStructures === "function"
+      ? structureState.peekStructures({ includeDestroyed: false })
+      : structureState.listStructures({ includeDestroyed: false, refresh: false })) || [];
     for (const source of structures) {
       if (!links.isAnsiblexStructure(source)) continue;
       const owner = normalizePositiveID(source.allianceID) || allianceOfCorporation(source.ownerCorpID || source.ownerID);
@@ -1734,7 +1770,7 @@ function findStargateRoute(fromSystemID, toSystemID, options = {}) {
   // sec detour wins when it is available without making distant routes unbounded.
   const pending = [];
   let sequence = 0;
-  const initial = { systemID: startID, systemIDs: [startID], gates: [], cost: 0, sequence: sequence++ };
+  const initial = { systemID: startID, parent: null, gate: null, hops: 0, cost: 0, sequence: sequence++ };
   pushRouteCandidate(pending, initial);
   const routeFrontiersBySystem = new Map([[startID, [initial]]]);
   while (pending.length) {
@@ -1752,18 +1788,28 @@ function findStargateRoute(fromSystemID, toSystemID, options = {}) {
           risk: routeRiskForSystems(selfSystemIDs),
         });
       }
-      if (current.systemIDs.length > 2) {
+      // Materialize the winning path once (parent chain walk), then the
+      // suffix caching below works on the same arrays as before.
+      const pathSystemIDs = [];
+      const pathGates = [];
+      for (let node = current; node; node = node.parent) {
+        pathSystemIDs.push(node.systemID);
+        if (node.gate) pathGates.push(node.gate);
+      }
+      pathSystemIDs.reverse();
+      pathGates.reverse();
+      if (pathSystemIDs.length > 2) {
         let suffixCost = current.cost;
-        for (let i = 1; i < current.systemIDs.length - 1; i += 1) {
-          const hopSystemID = current.systemIDs[i];
+        for (let i = 1; i < pathSystemIDs.length - 1; i += 1) {
+          const hopSystemID = pathSystemIDs[i];
           suffixCost -= routeSystemCost(hopSystemID);
           const suffixKey = `${prefix}${hopSystemID}:${destinationID}`;
           if (!stargateRouteCache.has(suffixKey)) {
-            const suffixSystemIDs = current.systemIDs.slice(i);
+            const suffixSystemIDs = pathSystemIDs.slice(i);
             rememberStargateRoute(suffixKey, {
               success: true,
               systemIDs: suffixSystemIDs,
-              gates: current.gates.slice(i),
+              gates: pathGates.slice(i),
               risk: routeRiskForSystems(suffixSystemIDs),
               routeCost: suffixCost,
             });
@@ -1772,40 +1818,44 @@ function findStargateRoute(fromSystemID, toSystemID, options = {}) {
       }
       return rememberStargateRoute(cacheKey, {
         success: true,
-        systemIDs: current.systemIDs,
-        gates: current.gates,
-        risk: routeRiskForSystems(current.systemIDs),
+        systemIDs: pathSystemIDs,
+        gates: pathGates,
+        risk: routeRiskForSystems(pathSystemIDs),
         routeCost: current.cost,
       });
     }
-    if (current.gates.length >= MAX_STARGATE_ROUTE_HOPS) continue;
+    if (current.hops >= MAX_STARGATE_ROUTE_HOPS) continue;
     // worldData builds the per-system adjacency lists in itemID order once.
     // The alliance's Ansiblex bridges are links too.
     const gates = bridges && bridges.has(current.systemID)
-      ? [...worldData.getStargatesForSystem(current.systemID), ...bridges.get(current.systemID)]
-      : worldData.getStargatesForSystem(current.systemID);
+      ? [...getRouteStargatesForSystem(current.systemID), ...bridges.get(current.systemID)]
+      : getRouteStargatesForSystem(current.systemID);
     for (const gate of gates) {
-      const destinationGate = gate.ansiblex ? null : worldData.getStargateByID(gate.destinationID);
-      const nextSystemID = normalizePositiveID(gate.destinationSolarSystemID) ||
-        normalizePositiveID(destinationGate && destinationGate.solarSystemID);
+      // Resolve the destination gate only when the gate row itself does
+      // not name the destination system (the common case).
+      let nextSystemID = normalizePositiveID(gate.destinationSolarSystemID);
+      if (!nextSystemID && !gate.ansiblex) {
+        const destinationGate = worldData.getStargateByID(gate.destinationID);
+        nextSystemID = normalizePositiveID(destinationGate && destinationGate.solarSystemID);
+      }
       if (!nextSystemID) continue;
       if (avoidHighsec) {
-        const nextSystem = worldData.getSolarSystemByID(nextSystemID);
-        if (nextSystem && Number(nextSystem.security) >= 0.45) continue;
+        if (getSystemRouteSecurity(nextSystemID) >= 0.45) continue;
       }
       const cost = current.cost + routeSystemCost(nextSystemID);
-      const hops = current.gates.length + 1;
+      const hops = current.hops + 1;
       const frontier = routeFrontiersBySystem.get(nextSystemID) || [];
-      if (frontier.some((previous) => previous.cost <= cost && previous.gates.length <= hops)) continue;
+      if (frontier.some((previous) => previous.cost <= cost && previous.hops <= hops)) continue;
       const candidate = {
         systemID: nextSystemID,
-        systemIDs: [...current.systemIDs, nextSystemID],
-        gates: [...current.gates, gate],
+        parent: current,
+        gate,
+        hops,
         cost,
         sequence: sequence++,
       };
       routeFrontiersBySystem.set(nextSystemID, [
-        ...frontier.filter((previous) => !(cost <= previous.cost && hops <= previous.gates.length)),
+        ...frontier.filter((previous) => !(cost <= previous.cost && hops <= previous.hops)),
         candidate,
       ]);
       pushRouteCandidate(pending, candidate);

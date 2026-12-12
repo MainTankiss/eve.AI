@@ -37,8 +37,7 @@ function fakeEveJS(root) {
 
 function fakeDocker(bin, log) {
   fs.mkdirSync(bin, { recursive: true });
-  const script = path.join(bin, "docker");
-  fs.writeFileSync(script, `#!/usr/bin/env python3
+  const source = `#!/usr/bin/env python3
 import json, sys
 args = sys.argv[1:]
 with open(${JSON.stringify(log)}, "a") as stream:
@@ -46,7 +45,21 @@ with open(${JSON.stringify(log)}, "a") as stream:
 if "ps" in args and "json" in args:
     service = args[-1]
     print(json.dumps([{"Service": service, "State": "running", "Health": "healthy"}]))
-`);
+`;
+  if (process.platform === "win32") {
+    // Windows CreateProcess cannot execute an extensionless script (the bare
+    // name resolves to *.exe only), so the fake is a .cmd shim over a .py file.
+    // compose_command() resolves "docker" with shutil.which(), which finds it.
+    const py = spawnSync("python3", ["-c", "import sys; print(sys.executable)"], { encoding: "utf8" }).stdout.trim();
+    assert.ok(py, "python3 must be resolvable to build the fake docker shim");
+    const eol = String.fromCharCode(13, 10);
+    const shim = ["@echo off", `"${py}" "%~dp0docker.py" %*`].join(eol) + eol;
+    fs.writeFileSync(path.join(bin, "docker.py"), source);
+    fs.writeFileSync(path.join(bin, "docker.cmd"), shim);
+    return;
+  }
+  const script = path.join(bin, "docker");
+  fs.writeFileSync(script, source);
   fs.chmodSync(script, 0o755);
 }
 
@@ -58,7 +71,7 @@ function setup() {
   fakeDocker(path.join(root, "bin"), log);
   const env = { ...process.env, PATH: `${path.join(root, "bin")}${path.delimiter}${process.env.PATH}` };
   const python = (script, args) => spawnSync("python3", [script, ...args], { env, encoding: "utf8" });
-  return { root, pkg, evejs, log, python, calls: () => fs.readFileSync(log, "utf8").trim().split("\n") };
+  return { root, pkg, evejs, log, python, calls: () => fs.readFileSync(log, "utf8").trim().split(/\r?\n/) };
 }
 
 // A stock EveJS checkout is not available here, so the first install accepts

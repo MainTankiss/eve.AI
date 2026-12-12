@@ -13137,7 +13137,10 @@ function handleSceneCreated(scene, options = {}) {
     if (scene.addStaticEntity(entity)) {
       spawned.push(entity);
     }
-    if (initialLoad) {
+    // The replay routine immediately returns when there are no pending
+    // outcomes. Check before cloning a dungeon template/population graph.
+    // Pending recovery keeps the original path and its own safety recheck.
+    if (initialLoad && hasPendingInstanceHackingOutcomes(instance)) {
       const template = dungeonAuthority.getTemplateByID(instance.templateID);
       retryInstanceHackingOutcomes(scene, instance, resolvePopulationHints(instance, template), { nowMs: options.nowMs });
     }

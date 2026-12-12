@@ -39,7 +39,7 @@ ship and item, and the add-on only decides what each bot does next.
 
 | | |
 | --- | --- |
-| **Version** | 0.2.152 (native package 0.2.152.19), experimental test build |
+| **Version** | 0.2.152 (native package 0.2.152.20), experimental test build |
 | **Works with** | EveJS `261130.2` with Docker Compose. May work natively with EVEJS Launcher 1.0.91+ or `StartServer.bat`, without support |
 | **Dashboard** | `http://127.0.0.1:8080` on the server machine |
 | **License** | AGPL-3.0-only |
@@ -208,7 +208,7 @@ files once; see [Other Compose setups](GUIDE.md#other-compose-setups).
 
 You need EveJS **261130.2** run natively with **Node.js 26.13+** (what EveJS
 261130.2 requires), and Python 3.10+ for the installer. The native package is
-`evejs-playerbots-windows-v0.2.152.19.zip`, built from the same source as the
+`evejs-playerbots-windows-v0.2.152.20.zip`, built from the same source as the
 Docker add-on and carrying the Luna update by @ubermidas (Windows package by
 @xrizonx).
 

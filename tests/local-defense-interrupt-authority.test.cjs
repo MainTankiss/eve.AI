@@ -86,6 +86,7 @@ async function main() {
           balance = 1000,
           drains = 0;
         const deps = {
+          "../../common/clone": { cloneValue: clone },
           "../../gameStore/tableRepository": {
             createTableRepository: () => f.repo,
           },
@@ -292,6 +293,7 @@ async function main() {
           "./playerBotAutonomyRuntime": {
             wakeIndustryCycleStep: async () => {},
           },
+          "../../common/clone": { cloneValue: clone },
           "../../utils/logger": { warn: () => {} },
         };
         // Adapter uses the actual buyUnits and saveOperation bodies; no economic

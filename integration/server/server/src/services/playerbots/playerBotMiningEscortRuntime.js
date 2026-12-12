@@ -161,7 +161,9 @@ function findPendingMiningEscortRequest(bot, options = {}) {
 
   let fitTier = 0;
   if (requireFit) {
-    fitTier = Number(operationRuntime.getRoleShipFitProfile(bot, "security")?.maxSiteDifficulty) || 0;
+    fitTier = typeof operationRuntime.getRoleShipFitTier === "function"
+      ? operationRuntime.getRoleShipFitTier(bot, "security")
+      : Number(operationRuntime.getRoleShipFitProfile(bot, "security")?.maxSiteDifficulty) || 0;
     if (!fitTier || !operationRuntime.hasRoleShipFit(bot, "security")) return null;
   }
 
@@ -238,7 +240,8 @@ function ensureMiningEscort(miner, miningOperation) {
     return { assigned: false, destroyed: false, changed, requiredTier, groupKey };
   }
 
-  const activeOperations = operationRuntime.listActiveOperations();
+  const activeOperations = typeof operationRuntime.listActiveOperationRecords === "function"
+    ? operationRuntime.listActiveOperationRecords() : operationRuntime.listActiveOperations();
   const activeByCharacter = new Map(activeOperations.map((entry) => [Number(entry.characterID), entry]));
   const existing = activeOperations
     .filter((entry) => String(entry.miningEscortGroupKey || "") === groupKey &&
@@ -282,8 +285,9 @@ function ensureMiningEscort(miner, miningOperation) {
          !require("./playerBotLocalDefenseAdapter").related(bot.characterID, miner.characterID) ||
          Number(character.solarSystemID) !== systemID)) continue;
     if (Number(character.shipTypeID) === 670) continue;
-    const profile = operationRuntime.getRoleShipFitProfile(bot, "security");
-    const fitTier = Number(profile && profile.maxSiteDifficulty) || 0;
+    const fitTier = typeof operationRuntime.getRoleShipFitTier === "function"
+      ? operationRuntime.getRoleShipFitTier(bot, "security")
+      : Number(operationRuntime.getRoleShipFitProfile(bot, "security")?.maxSiteDifficulty) || 0;
     if (fitTier < requiredTier || !operationRuntime.hasRoleShipFit(bot, "security")) continue;
     const route = require("./playerBotSpaceRuntime").previewSystemRoute(bot, systemID);
     if (!route || route.success !== true) continue;

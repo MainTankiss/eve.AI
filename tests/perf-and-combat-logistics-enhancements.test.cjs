@@ -54,7 +54,7 @@ test("marketProxyService exposes zero-Marshal readRegionalOrderQuotes and tradeR
 test("playerBotMarketMirrorWorker & client perform incremental WAL delta sync with 30s seed cadence", async (t) => {
   const { DatabaseSync } = require("node:sqlite");
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "pb-mirror-pr-"));
-  t.after(() => fs.rmSync(tmpDir, { recursive: true, force: true }));
+  t.after(async () => { require(path.join(PB, 'playerBotMarketMirrorClient')).closeAllMirrors(); await fs.promises.rm(tmpDir,{recursive:true,force:true,maxRetries:10}); });
   const dbPath = path.join(tmpDir, "market.sqlite");
   const db = new DatabaseSync(dbPath);
   db.exec(`

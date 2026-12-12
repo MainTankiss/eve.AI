@@ -58,7 +58,14 @@ function createMarketReader(options) {
       database = pending;
       const isRealSqlite = Boolean(
         database &&
-        (database.isRealSqlite === true || database.constructor?.name === "DatabaseSync"),
+        (database.isRealSqlite === true ||
+          database.constructor?.name === "DatabaseSync" ||
+          // node:sqlite aliased the class in node 26: DatabaseSync === Database
+          // and constructor.name reads "Database", so the name check above
+          // never matches there; filePath stayed null and both snapshot
+          // workers (preloadSellOffers, the upgrade-planning pass) deferred
+          // forever. The instance check follows the alias on every version.
+          database instanceof require("node:sqlite").DatabaseSync),
       );
       statements.clear();
       view = {

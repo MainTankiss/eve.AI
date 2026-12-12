@@ -1,4 +1,5 @@
 "use strict";
+const { cloneValue } = require("../../common/clone"); // R16-P29: walk clone, identical JSON semantics to the round trips it replaces below
 
 // Projects and their steps (coordinator, Stage 0; Luna, 2026-12-08).
 //
@@ -167,7 +168,7 @@ function createProject(spec = {}) {
       type: String(step.type),
       role: clean(step.role || "", 30),
       title: clean(step.title || step.type, 80),
-      params: step.params && typeof step.params === "object" ? JSON.parse(JSON.stringify(step.params)) : {},
+      params: step.params && typeof step.params === "object" ? cloneValue(step.params) : {},
       status: "pending",
       retries: 0,
       characterID: 0,

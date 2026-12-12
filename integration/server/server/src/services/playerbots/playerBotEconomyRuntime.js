@@ -148,6 +148,48 @@ function querySellOffers(database, typeID, regionIDs) {
   })).filter((row) => row.stationID && row.price > 0 && row.quantity > 0);
 }
 
+// R14-A: the corp-market shelf restock needs only the total quantity ONE
+// station still holds for one type. listSellOffers materializes every
+// universe-wide offer for the type (~5,200 seed_stock rows; getMarketSupply
+// RegionIDs covers every region in static space, so its IN list bounds
+// nothing) and onShelf filters down to the one station — a multi-second
+// synchronous stmt.all() on a cold OS cache against the 36 GB market
+// database (measured: 1.9 s cold, 68 ms warm per type). This aggregate uses
+// the station-leading indexes and touches one row per side. Region scoping:
+// dropping the all-regions IN list keeps the same rows unless a row's
+// region_id is absent from static space data, in which case the aggregate
+// sees one extra row — strictly more correct, not less.
+let stationSellOffersStatementsCache = null; // { db, seed, orders }
+function stationSellOffersStatements(db) {
+  if (stationSellOffersStatementsCache && stationSellOffersStatementsCache.db === db) {
+    return stationSellOffersStatementsCache;
+  }
+  stationSellOffersStatementsCache = {
+    db,
+    seed: db.prepare(
+      "SELECT COALESCE(SUM(quantity), 0) AS total FROM seed_stock " +
+      "WHERE station_id = ? AND type_id = ? AND price > 0 AND quantity > 0"),
+    orders: db.prepare(
+      "SELECT COALESCE(SUM(vol_remaining), 0) AS total FROM market_orders " +
+      "WHERE station_id = ? AND type_id = ? AND bid = 0 AND state = 'open' AND price > 0 AND vol_remaining > 0"),
+  };
+  return stationSellOffersStatementsCache;
+}
+
+function sumStationSellOffers(stationID, typeID) {
+  const numericStationID = Math.trunc(Number(stationID)) || 0;
+  const numericTypeID = Math.trunc(Number(typeID)) || 0;
+  if (!numericStationID || !numericTypeID) return 0;
+  try {
+    const db = openMarketDatabase();
+    if (!db) return 0;
+    const statements = stationSellOffersStatements(db);
+    const seed = Number(statements.seed.get(numericStationID, numericTypeID)?.total) || 0;
+    const orders = Number(statements.orders.get(numericStationID, numericTypeID)?.total) || 0;
+    return seed + orders;
+  } catch (_) { return 0; }
+}
+
 // Bot characters and corporations change rarely, and building the set reads
 // every bot's character record. The director asks for it once per candidate
 // pilot, so keep it briefly. Callers must not modify the returned set.
@@ -369,6 +411,27 @@ function listPlayerBuyPriceQuotes(limit = 50, typeID = null, regionID = null) {
 // Read-only supply used to plan a bot's shopping destination. The trade
 // authority still validates the live order when a purchase is submitted; this
 // query prevents a pilot from routing to a hub that does not stock its kit.
+// Catalog eligibility needs a boolean, not a universe-wide array of orders.
+function queryHasSellOffer(database, typeID, regionIDs) {
+  const id = Math.trunc(Number(typeID)) || 0;
+  if (!database || !id) return false;
+  const { sql, regions } = buildSellOffersQuery(regionIDs);
+  const statement = database.prepare(`SELECT 1 FROM (${sql}) WHERE stationID != 0 AND price > 0 AND quantity > 0 LIMIT 1`);
+  return Boolean(statement.get(...regions, id, ...regions, id));
+}
+
+function hasSellOffer(typeID) {
+  const id = Math.trunc(Number(typeID)) || 0;
+  if (!id) return false;
+  const cached = readMarketSupplyCache(marketSupplyCache, id);
+  if (cached) return cached.some((offer) => Number(offer && offer.quantity) > 0);
+  try {
+    return queryHasSellOffer(openMarketDatabase(), id, getMarketSupplyRegionIDs());
+  } catch (_) {
+    return listSellOffers(id).some((offer) => Number(offer && offer.quantity) > 0);
+  }
+}
+
 function listSellOffers(typeID) {
   const numericTypeID = Math.trunc(Number(typeID)) || 0;
   if (!numericTypeID) return [];
@@ -385,6 +448,345 @@ function listSellOffers(typeID) {
   } catch (_) {
     return [];
   }
+}
+
+// The upgrade estimator needs only the lowest seeded ask, not all sell
+// orders or station rows. Keep the same eligible regions and planning TTL.
+const seedReferenceCache = new Map();
+// Keep the scalar SQL identical for synchronous transaction-time validation
+// and asynchronous planning. Both readers use the same region universe.
+function buildSeedReferencePriceQuery(regions) {
+  const regionClause = regions.length ? ` AND region_id IN (${regions.map(() => "?").join(",")})` : "";
+  return "SELECT MIN(price) AS price FROM (SELECT MIN(price) AS price FROM seed_stock WHERE type_id = ? AND station_id != 0 AND price > 0 AND quantity > 0" + regionClause + " UNION ALL SELECT MIN(price) AS price FROM market_orders WHERE type_id = ? AND station_id != 0 AND owner_id = 0 AND bid = 0 AND state = 'open' AND price > 0 AND vol_remaining > 0" + regionClause + ")";
+}
+function readSeedReferencePrices(db, ids, regions) {
+  const seed = db.prepare(buildSeedReferencePriceQuery(regions));
+  const jita = db.prepare("SELECT MIN(price) AS price FROM seed_stock WHERE type_id = ? AND solar_system_id = ? AND quantity > 0");
+  return ids.map(typeID => {
+    const seedPrice = Number(seed.get(typeID, ...regions, typeID, ...regions)?.price) || 0;
+    const jitaPrice = seedPrice > 0 ? 0 : Number(jita.get(typeID, JITA_SYSTEM_ID)?.price) || 0;
+    return { typeID, seedPrice, jitaPrice: Number.isFinite(jitaPrice) && jitaPrice > 0 ? jitaPrice : 0 };
+  });
+}
+let seedReferenceStatement = null;
+function getSeedReferencePrice(typeID) {
+  const id = Math.trunc(Number(typeID)) || 0;
+  if (!id) return 0;
+  const offers = readMarketSupplyCache(marketSupplyCache, id);
+  if (offers) {
+    let best = Infinity;
+    for (const offer of offers) {
+      if (Number(offer.ownerID) === 0 && offer.price > 0 && offer.quantity > 0) best = Math.min(best, offer.price);
+    }
+    return Number.isFinite(best) ? best : 0;
+  }
+  const cached = readMarketSupplyCache(seedReferenceCache, id);
+  if (cached !== null) return cached;
+  try {
+    const db = openMarketDatabase();
+    const regions = getMarketSupplyRegionIDs();
+    const key = regions.join(",");
+    if (!seedReferenceStatement || seedReferenceStatement.db !== db || seedReferenceStatement.key !== key) {
+      seedReferenceStatement = { db, key, stmt: db.prepare(buildSeedReferencePriceQuery(regions)) };
+    }
+    const price = Number(seedReferenceStatement.stmt.get(id, ...regions, id, ...regions)?.price) || 0;
+    writeMarketSupplyCache(seedReferenceCache, id, price);
+    return price;
+  } catch (_) { return 0; }
+}
+
+// Read-only planning snapshot, never run on the game thread. Single flight,
+// bounded worker lifetime; no synchronous fallback on worker failure.
+let supplySnapshotInFlight = null;
+function preloadSellOffers(typeIDs) {
+  if (upgradePlanningInFlight) return Promise.resolve(null);
+  if (supplySnapshotInFlight) return supplySnapshotInFlight;
+  let db;
+  try { db = openMarketDatabase(); } catch (_) { return Promise.resolve(null); }
+  if (!db || !db.filePath) return Promise.resolve(null);
+  const ids = [...new Set(typeIDs.map(Number).filter(id => Number.isSafeInteger(id) && id > 0))];
+  if (!ids.length || ids.length > 10000) return Promise.resolve(null);
+  const regions = getMarketSupplyRegionIDs();
+  const started = Date.now();
+  const promise = new Promise(resolve => {
+    let worker, timer, settled = false;
+    const finish = value => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (worker) worker.terminate().catch(() => {});
+      resolve(value);
+    };
+    try {
+      const { Worker } = require("node:worker_threads");
+      worker = new Worker(path.join(__dirname, "playerBotMarketSnapshot.worker.js"), {
+        workerData: { file: db.filePath, ids, regions },
+      });
+      worker.once("message", result => {
+        if (!result || !result.ok || !Array.isArray(result.rows)) return finish(null);
+        const map = new Map(result.rows);
+        if (map.size !== ids.length || ids.some(id => !Array.isArray(map.get(id)))) return finish(null);
+        // A long snapshot is still useful for its plan, but do not mark old
+        // rows fresh in the normal offer cache.
+        if (Date.now() - started < MARKET_SUPPLY_CACHE_MS) {
+          for (const [id, rows] of map) {
+            if ((marketSupplyCache.get(id)?.readAt ?? -Infinity) <= started) writeMarketSupplyCache(marketSupplyCache, id, rows, started);
+          }
+        }
+        finish(map);
+      });
+      worker.once("error", () => finish(null));
+      worker.once("exit", () => finish(null));
+      timer = setTimeout(() => finish(null), 60_000);
+      timer.unref();
+      worker.unref();
+    } catch (_) { finish(null); }
+  });
+  supplySnapshotInFlight = promise;
+  promise.finally(() => {
+    if (supplySnapshotInFlight === promise) supplySnapshotInFlight = null;
+    scheduleUpgradePlanning();
+  });
+  return promise;
+}
+
+
+// R3: director ship-market planning must never block the game thread on cold
+// SQLite offer scans. Only station rankings cross the worker boundary. The
+// short-lived result is advisory; purchase authority still checks live orders.
+const UPGRADE_PLANNING_TTL_MS = 180_000;
+const UPGRADE_PLANNING_MAX_PACKAGES = 128;
+const UPGRADE_PLANNING_MAX_ROWS = 40_000;
+const UPGRADE_PLANNING_MAX_PENDING = 64;
+const upgradePlanningCache = new Map();
+const upgradePlanningPending = new Map();
+let upgradePlanningRows = 0, upgradePlanningInFlight = null;
+let upgradePlanningTimer = null, upgradePlanningRetryAt = 0;
+let upgradePlanningWarnAt = -Infinity;
+
+function upgradePlanningKey(needs) {
+  // Preserve need ordering and duplicate entries: the original scorer does.
+  return JSON.stringify((Array.isArray(needs) ? needs : []).map(need => ({
+    typeID: Math.trunc(Number(need && need.typeID)) || 0,
+    quantity: Math.max(1, Math.trunc(Number(need && need.quantity)) || 1),
+  })).filter(need => need.typeID > 0));
+}
+
+function removeUpgradePlanningEntry(key) {
+  const entry = upgradePlanningCache.get(key);
+  if (entry) upgradePlanningRows -= entry.rows.length;
+  upgradePlanningCache.delete(key);
+}
+
+function cacheUpgradePlanning(key, rows, started) {
+  if (Date.now() - started >= UPGRADE_PLANNING_TTL_MS ||
+      rows.length > UPGRADE_PLANNING_MAX_ROWS) return false;
+  removeUpgradePlanningEntry(key);
+  while (upgradePlanningCache.size >= UPGRADE_PLANNING_MAX_PACKAGES ||
+         upgradePlanningRows + rows.length > UPGRADE_PLANNING_MAX_ROWS) {
+    removeUpgradePlanningEntry(upgradePlanningCache.keys().next().value);
+  }
+  upgradePlanningCache.set(key, { rows, started });
+  upgradePlanningRows += rows.length;
+  return true;
+}
+
+function scheduleUpgradePlanning() {
+  if (upgradePlanningTimer || upgradePlanningInFlight || supplySnapshotInFlight ||
+      !upgradePlanningPending.size) return;
+  upgradePlanningTimer = setTimeout(() => {
+    upgradePlanningTimer = null;
+    drainUpgradePlanning();
+  }, Math.max(250, upgradePlanningRetryAt - Date.now()));
+  upgradePlanningTimer.unref();
+}
+
+function drainUpgradePlanning() {
+  if (upgradePlanningInFlight || supplySnapshotInFlight || !upgradePlanningPending.size) return;
+  if (Date.now() < upgradePlanningRetryAt) return scheduleUpgradePlanning();
+  const [key, { needs, hubs, listing, referenceIDs, colony }] = upgradePlanningPending.entries().next().value;
+  upgradePlanningPending.delete(key);
+  const started = Date.now();
+  const ticket = { key };
+  upgradePlanningInFlight = ticket;
+  let worker, timer, settled = false;
+  const finish = (rows, error) => {
+    if (settled) return;
+    settled = true;
+    clearTimeout(timer);
+    const release = () => {
+      if (upgradePlanningInFlight === ticket) upgradePlanningInFlight = null;
+      scheduleUpgradePlanning();
+    };
+    if (rows && cacheUpgradePlanning(key, rows, started)) {
+      upgradePlanningRetryAt = 0;
+    } else {
+      // Do not turn an unavailable snapshot into a false empty market.
+      // This package will be requested again on the next director attempt.
+      upgradePlanningRetryAt = Date.now() + 5_000;
+      if (Date.now() - upgradePlanningWarnAt >= 60_000) {
+        upgradePlanningWarnAt = Date.now();
+        try { require("../../utils/logger").warn(`[PlayerBots] Upgrade planning snapshot deferred: ${String(error || "invalid or oversized result").slice(0, 160)}`); } catch (_) {}
+      }
+    }
+    // Keep ownership until the native query has actually stopped. A timeout
+    // must not spawn additional workers behind a still-running SQLite call.
+    if (worker) worker.terminate().then(release, release);
+    else release();
+  };
+  try {
+    const db = openMarketDatabase();
+    if (!db || !db.filePath) return finish(null, "market reader not ready");
+    const { Worker } = require("node:worker_threads");
+    worker = new Worker(path.join(__dirname, "playerBotMarketSnapshot.worker.js"), {
+      workerData: { file: db.filePath, needs, hubs, listing, referenceIDs, colony, regions: getMarketSupplyRegionIDs() },
+    });
+    worker.once("message", result => {
+      try {
+        if (!result || !result.ok || !Array.isArray(result.candidates) ||
+            result.candidates.length > UPGRADE_PLANNING_MAX_ROWS) return finish(null, result && result.error);
+        if (referenceIDs) {
+          const byID = new Map(result.candidates.map(row => [row.typeID, row]));
+          if (byID.size !== referenceIDs.length || result.candidates.length !== referenceIDs.length ||
+              referenceIDs.some(id => !byID.has(id) || !Number.isFinite(byID.get(id).seedPrice) ||
+                byID.get(id).seedPrice < 0 || !Number.isFinite(byID.get(id).jitaPrice) || byID.get(id).jitaPrice < 0)) {
+            return finish(null, "invalid reference-price snapshot");
+          }
+          // Populate the original 30-second scalar cache only if it is still
+          // fresh, without replacing a more recent synchronous observation.
+          if (Date.now() - started < MARKET_SUPPLY_CACHE_MS) {
+            for (const row of result.candidates) {
+              if ((seedReferenceCache.get(row.typeID)?.readAt ?? -Infinity) <= started) {
+                writeMarketSupplyCache(seedReferenceCache, row.typeID, row.seedPrice, started);
+              }
+            }
+          }
+          return finish(result.candidates);
+        }
+        if (colony) {
+          if (result.candidates.some(row => !Number.isSafeInteger(row.stationID) || row.stationID <= 0 ||
+            !Number.isFinite(row.price) || row.price <= 0 || row.price > colony.maxPrice)) {
+            return finish(null, "invalid colony supply snapshot");
+          }
+          return finish(result.candidates);
+        }
+        if (hubs || listing) return finish(result.candidates);
+        const rows = result.candidates.map(row => ({
+          ...row, isJita: Boolean(isJitaStation(row.stationID)),
+        })).sort((left, right) =>
+          Number(right.complete) - Number(left.complete) ||
+          Number(left.isJita) - Number(right.isJita) ||
+          right.coverage - left.coverage ||
+          left.estimatedCost - right.estimatedCost ||
+          left.stationID - right.stationID);
+        finish(rows);
+      } catch (error) { finish(null, error.message); }
+    });
+    worker.once("error", error => finish(null, error.message));
+    worker.once("exit", () => finish(null, "worker exited"));
+    timer = setTimeout(() => finish(null, "worker timed out"), 60_000);
+    timer.unref();
+    worker.unref();
+  } catch (error) { finish(null, error.message); }
+}
+
+// null means pending/unavailable, [] means a completed search with no offers.
+function getUpgradePlanningCandidates(needs, hubs = null) {
+  const normalized = JSON.parse(upgradePlanningKey(needs));
+  const key = hubs ? JSON.stringify({ needs: normalized, hubs }) : upgradePlanningKey(needs);
+  if (!normalized.length) return [];
+  if (normalized.length > 512) return null;
+  const entry = upgradePlanningCache.get(key);
+  if (entry && Date.now() - entry.started < UPGRADE_PLANNING_TTL_MS) {
+    upgradePlanningCache.delete(key);
+    upgradePlanningCache.set(key, entry);
+    return entry.rows;
+  }
+  removeUpgradePlanningEntry(key);
+  if (upgradePlanningInFlight?.key !== key &&
+      !upgradePlanningPending.has(key) && upgradePlanningPending.size < UPGRADE_PLANNING_MAX_PENDING) {
+    upgradePlanningPending.set(key, { needs: normalized, hubs });
+  }
+  scheduleUpgradePlanning();
+  return null;
+}
+
+// R9: a compact package of scalar reference prices. A cold or failed
+// result is not a zero price; the director must defer its estimate.
+function getPlanningReferencePrices(typeIDs) {
+  const ids = [...new Set(typeIDs.map(Number).filter(id => Number.isSafeInteger(id) && id > 0))].sort((a, b) => a - b);
+  if (!ids.length) return new Map();
+  if (ids.length > 512) return null;
+  const key = `reference:${ids.join(",")}`;
+  const entry = upgradePlanningCache.get(key);
+  if (entry && Date.now() - entry.started < UPGRADE_PLANNING_TTL_MS) {
+    upgradePlanningCache.delete(key);
+    upgradePlanningCache.set(key, entry);
+    return new Map(entry.rows.map(row => [row.typeID, row.seedPrice || row.jitaPrice]));
+  }
+  removeUpgradePlanningEntry(key);
+  if (upgradePlanningInFlight?.key !== key && !upgradePlanningPending.has(key) &&
+      upgradePlanningPending.size < UPGRADE_PLANNING_MAX_PENDING) {
+    upgradePlanningPending.set(key, { referenceIDs: ids });
+  }
+  scheduleUpgradePlanning();
+  return null;
+}
+
+// R10: colony planners need the cheapest eligible unit at each station,
+// not every offer. Retain station identity for authoritative world checks.
+function getColonyPlanningOffers(typeID, maxPrice) {
+  const id = Number(typeID), cap = Number(maxPrice);
+  if (!Number.isSafeInteger(id) || id <= 0 || !Number.isFinite(cap) || cap <= 0) return [];
+  const key = `colony:${id}:${cap}`;
+  const entry = upgradePlanningCache.get(key);
+  if (entry && Date.now() - entry.started < UPGRADE_PLANNING_TTL_MS) {
+    upgradePlanningCache.delete(key);
+    upgradePlanningCache.set(key, entry);
+    return entry.rows;
+  }
+  removeUpgradePlanningEntry(key);
+  if (upgradePlanningInFlight?.key !== key && !upgradePlanningPending.has(key) &&
+      upgradePlanningPending.size < UPGRADE_PLANNING_MAX_PENDING) {
+    upgradePlanningPending.set(key, { colony: { typeID: id, maxPrice: cap } });
+  }
+  scheduleUpgradePlanning();
+  return null;
+}
+
+// Share the R3 bounded planning queue; return compact hub purchase plans.
+function getStockPlanningCandidates(needs, hubs) {
+  const ids = [...new Set(hubs.map(Number).filter(id => Number.isSafeInteger(id) && id > 0))];
+  if (!ids.length) return [];
+  if (ids.length > 16) return null;
+  return getUpgradePlanningCandidates(needs, ids);
+}
+
+// R6: mining/PI/exploration listing price reads share the existing bounded
+// worker queue. Pending is distinct from a completed result with no price.
+function getListingPlanningPrice(options = {}) {
+  const typeID = Math.trunc(Number(options.typeID)) || 0;
+  const regionID = Math.trunc(Number(options.regionID)) || 0;
+  if (!typeID) return { ready: true, pricing: null };
+  const key = `listing:${typeID}:${regionID}`;
+  const entry = upgradePlanningCache.get(key);
+  if (entry && Date.now() - entry.started < MARKET_SUPPLY_CACHE_MS) {
+    upgradePlanningCache.delete(key);
+    upgradePlanningCache.set(key, entry);
+    // Use current owner identities and station classification, not stale
+    // worker-side assumptions. The fallback prices are specific to this sale.
+    return { ready: true, pricing: getListingReferencePrice({ ...options,
+      asks: entry.rows.filter(row => !row.listingBid),
+      bids: entry.rows.filter(row => row.listingBid),
+    }) };
+  }
+  removeUpgradePlanningEntry(key);
+  if (upgradePlanningInFlight?.key !== key && !upgradePlanningPending.has(key) &&
+      upgradePlanningPending.size < UPGRADE_PLANNING_MAX_PENDING) {
+    upgradePlanningPending.set(key, { listing: { typeID, regionID, botOwnerIDs: [...getBotOwnerIDs()] } });
+  }
+  scheduleUpgradePlanning();
+  return { ready: false, pricing: null };
 }
 
 function getListingReferencePrice(options = {}) {
@@ -404,16 +806,20 @@ function getListingReferencePrice(options = {}) {
       !botOwners.has(ownerID) && !stationIsJita(stationID) &&
       (!targetRegionID || !regionID || regionID === targetRegionID);
   };
-  const asks = (Array.isArray(options.asks) ? options.asks : []).filter(eligible);
-  const bids = (Array.isArray(options.bids) ? options.bids : []).filter(eligible);
-  const localAsks = asks.filter((offer) => Number(offer.stationID) === targetStationID);
-  const ask = (localAsks.length ? localAsks : asks)
-    .sort((left, right) => Number(left.price) - Number(right.price))[0];
+  const bestOffer = (offers, ascending) => {
+    let local = null, regional = null;
+    const better = (offer, old) => !old || (ascending
+      ? Number(offer.price) < Number(old.price) : Number(offer.price) > Number(old.price));
+    for (const offer of Array.isArray(offers) ? offers : []) {
+      if (!eligible(offer)) continue;
+      if (better(offer, regional)) regional = offer;
+      if (Number(offer.stationID) === targetStationID && better(offer, local)) local = offer;
+    }
+    return local || regional;
+  };
+  const ask = bestOffer(options.asks, true);
   if (ask) return { price: Number(ask.price), side: "ask", stationID: Number(ask.stationID) };
-
-  const localBids = bids.filter((offer) => Number(offer.stationID) === targetStationID);
-  const bid = (localBids.length ? localBids : bids)
-    .sort((left, right) => Number(right.price) - Number(left.price))[0];
+  const bid = bestOffer(options.bids, false);
   if (bid) return { price: Number(bid.price), side: "bid", stationID: Number(bid.stationID) };
 
   const fallbackBid = Number(options.fallbackBid) || 0;
@@ -815,7 +1221,15 @@ module.exports = {
   isJitaStation,
   findSellStationsForPackage,
   findBestJitaSeedStation,
+  hasSellOffer,
   listSellOffers,
+  sumStationSellOffers,
+  getSeedReferencePrice,
+  getPlanningReferencePrices,
+  preloadSellOffers,
+  getUpgradePlanningCandidates,
+  getStockPlanningCandidates,
+  getColonyPlanningOffers,
   listBotSellOrdersInJita,
   listOpenSellOrders,
   listOpenBuyOrders,
@@ -824,6 +1238,7 @@ module.exports = {
   listPlayerBuyPriceQuotes,
   getBotOwnerIDs,
   getListingReferencePrice,
+  getListingPlanningPrice,
   _testing: {
     scoreSellStationsForPackage,
     selectBestJitaSeedStation,
@@ -832,6 +1247,7 @@ module.exports = {
     writeMarketSupplyCache,
     getMarketSupplyRegionIDs,
     buildSellOffersQuery,
+    readSeedReferencePrices,
     querySellOffers,
     MARKET_SUPPLY_CACHE_MAX_ENTRIES,
     MARKET_SUPPLY_CACHE_MS,

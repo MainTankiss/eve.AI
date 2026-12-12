@@ -34,7 +34,7 @@ function loadIsolated(filePath, mocks = {}) {
 // ------------------------------------------------------------- director
 
 function loadRearm(context) {
-  const names = ["idleCombatRules", "remember", "readinessSlot", "readyCurrentShip", "freeCombatShipEnabled", "freeCombatShip", "chooseRearmAssignment"];
+  const names = ["planDirectorUpgradeStation", "idleCombatRules", "remember", "readinessSlot", "readyCurrentShip", "freeCombatShipEnabled", "freeCombatShip", "chooseRearmAssignment"];
   const code = `const READY_SHIP_RETRY_MS = 30 * 60_000; const FREE_SHIP_RETRY_MS = 60 * 60_000;
 const readyShipTried = new Map(); const readyShipRunning = new Map(); const freeShipGiven = new Map(); const readyPace = { windowAt: 0, used: 0 };
 ${names.map((name) => sliceFrom(director, name)).join("\n")}
@@ -157,7 +157,7 @@ test("the director fixes the skills gap before buying an upgrade for an unarmed 
 // ------------------------------------------------------------- skillBlockedRung
 
 test("skillBlockedRung: the job's fit is on the ship but its skills are not; usable fits and missing modules don't count", () => {
-  const code = `${sliceFrom(operations, "shipMatchesRungModules")}\n${sliceFrom(operations, "skillBlockedRung")}\n({ skillBlockedRung })`;
+  const code = `${sliceFrom(operations, "listFitItemsMatching")}\n${sliceFrom(operations, "shipMatchesRungModules")}\n${sliceFrom(operations, "skillBlockedRung")}\n({ skillBlockedRung })`;
   const fitted = [{ typeID: 1 }, { typeID: 2 }, { typeID: 2 }];
   let usable = false;
   let ship = { shipTypeID: 78366, shipID: 555 };

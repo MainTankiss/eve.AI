@@ -96,7 +96,12 @@ function listTargetSystems(options = {}) {
     const bots = options.bots || require("./playerBotRuntime").listBots();
     const botIDs = new Set(bots.map((bot) => Number(bot.characterID)));
     const corporationState = options.corporationState || require("../corporation/corporationState");
-    const structures = options.structures || require("../structure/structureState").listStructures();
+    // R16-P28: read-only scalar pass; peek live rows instead of deep clones.
+    const structureState = require("../structure/structureState");
+    const structures = options.structures
+      || (typeof structureState.peekStructures === "function"
+        ? structureState.peekStructures()
+        : structureState.listStructures());
     for (const structure of structures || []) {
       if (!structure || structure.destroyedAt) continue;
       const corporationID = Math.trunc(Number(structure.ownerCorpID || structure.ownerID) || 0);

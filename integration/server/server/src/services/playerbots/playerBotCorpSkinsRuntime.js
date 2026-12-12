@@ -44,6 +44,14 @@ const deps = {
   logger: lazy("../../utils/logger"),
 };
 
+// R16-P30: scalar-only reads use the frozen shared normalized record
+// instead of getCharacterRecord's private deep clone (fallbacks preserved).
+function readCharacterRecord(characterID) {
+  const cs = deps.characters();
+  const reader = cs && (cs.readSharedCharacterRecord || cs.peekCharacterRecord || cs.getCharacterRecord);
+  return (typeof reader === "function" ? reader(characterID) : null) || {};
+}
+
 let state = null; // { [corporationID]: { skins: { [typeID]: skinID }, emblems: boolean } }
 let repo = null;
 let cursor = 0;
@@ -121,7 +129,7 @@ function describe(corporationID) {
   const entry = entryFor(corporationID) || {};
   const counts = new Map();
   for (const bot of members(corporationID)) {
-    const typeID = positive((deps.characters().getCharacterRecord(positive(bot.characterID)) || {}).shipTypeID);
+    const typeID = positive((readCharacterRecord(positive(bot.characterID)) || {}).shipTypeID);
     if (!typeID || typeID === 670) continue;
     counts.set(typeID, (counts.get(typeID) || 0) + 1);
   }
@@ -179,7 +187,7 @@ function refresh(bot) {
 // when something changed.
 function dress(bot, entry) {
   const botID = positive(bot.characterID);
-  const character = deps.characters().getCharacterRecord(botID) || {};
+  const character = readCharacterRecord(botID) || {};
   const shipID = positive(character.shipID);
   const typeID = positive(character.shipTypeID);
   if (!shipID || !typeID || typeID === 670) return false;

@@ -1,4 +1,5 @@
 "use strict";
+const { cloneValue } = require("../../common/clone"); // R16-P29: walk clone, identical JSON semantics to the round trips it replaces below
 
 // Bot alliances. Corporations band together like players do, through the
 // game's own alliance authority: the founding corporation's CEO creates the
@@ -102,10 +103,18 @@ let state = null;
 let lastPassAtMs = 0;
 let running = false;
 
+// R16-P30: scalar-only reads use the frozen shared normalized record
+// instead of getCharacterRecord's private deep clone (fallbacks preserved).
+function readCharacterRecord(characterID) {
+  const cs = deps.characters();
+  const reader = cs && (cs.readSharedCharacterRecord || cs.peekCharacterRecord || cs.getCharacterRecord);
+  return (typeof reader === "function" ? reader(characterID) : null) || {};
+}
+
 function load() {
   if (state) return state;
   try {
-    state = { designs: [], ...JSON.parse(JSON.stringify(deps.store().read())) };
+    state = { designs: [], ...cloneValue(deps.store().read()) };
   } catch {
     state = { designs: [] };
   }
@@ -152,7 +161,7 @@ function botCorporations(bots) {
       corporationID,
       allianceID: positive(record.allianceID),
       ceo,
-      raceID: positive((deps.characters().getCharacterRecord(positive(record.ceoID)) || {}).raceID),
+      raceID: positive((readCharacterRecord(positive(record.ceoID)) || {}).raceID),
       members: bots.filter((entry) => positive(entry.corporationID) === corporationID).length,
     });
   }

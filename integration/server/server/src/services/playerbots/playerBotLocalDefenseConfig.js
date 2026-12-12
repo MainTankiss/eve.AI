@@ -1,4 +1,5 @@
 "use strict";
+const { cloneValue } = require("../../common/clone"); // R16-P29: walk clone, identical JSON semantics to the round trip it replaces below
 const defaults = Object.freeze({
   // On by default: bots defend each other everywhere (an empty system list
   // means every system) and answer attackers aggressively.
@@ -54,7 +55,7 @@ function validate(value) {
     next.playerReserve > 4
   )
     throw new Error("INVALID_PLAYER_RESERVE");
-  return JSON.parse(JSON.stringify(next));
+  return cloneValue(next);
 }
 function repo() {
   return require("../../gameStore/tableRepository").createTableRepository(

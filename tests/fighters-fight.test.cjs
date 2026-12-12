@@ -14,7 +14,7 @@ const director = fs.readFileSync(path.join(root, "playerBotDirectorRuntime.js"),
 const slice = (name) => director.match(new RegExp(`function ${name}\\([\\s\\S]*?\\n}\\r?\\n`))[0];
 
 function loadRearm(context) {
-  const code = ["fighterOnly", "chooseRearmAssignment", "chooseDowntimeAssignment"].map(slice).join("\n");
+  const code = ["fighterOnly", "planDirectorUpgradeStation", "chooseRearmAssignment", "chooseDowntimeAssignment"].map(slice).join("\n");
   return vm.runInNewContext(`${code}\n({ fighterOnly, chooseRearmAssignment, chooseDowntimeAssignment })`, {
     Number, String, Boolean, Set, Map, process: { env: {} },
     upgradeCoolingDown: () => false,

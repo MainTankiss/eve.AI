@@ -3,6 +3,10 @@
 Newest first. The Docker add-on keeps the upstream version number (0.2.152);
 the Windows launcher package adds a fourth number for its own releases.
 
+## Native 0.2.152.20 candidate (EveJS 261130.2)
+
+Move market planning to snapshots, bound retained site data and reduce per-pilot copying. See [file notes and validation limits](docs/native-r15.md). Shared add-on version stays at 0.2.152.
+
 ## Unreleased: a smoother first hour, helpers that shoot, and an honest Local
 
 After a restart the game could stutter for a long while, security pilots who

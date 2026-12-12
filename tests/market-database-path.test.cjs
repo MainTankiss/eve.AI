@@ -18,7 +18,7 @@ test("the compose override points the server at the Docker daemon's own market c
     fs.writeFileSync(path.join(root, "docker/market-server.toml"), '[storage]\ndatabase_path = "/var/lib/evejs/market/market.sqlite"\n');
     fs.writeFileSync(path.join(root, "externalservices/market-server/config/market-server.local.toml"), '[storage]\ndatabase_path = "data/generated/market.sqlite"\n');
     assert.equal(resolveMarketDatabase(root, {}), path.join(root, "externalservices/market-server/data/generated/market.sqlite"), "without the setting: the host default");
-    assert.equal(resolveMarketDatabase(root, { EVEJS_PLAYERBOTS_MARKET_CONFIG: path.join(root, "docker/market-server.toml") }), "/var/lib/evejs/market/market.sqlite");
+    assert.equal(resolveMarketDatabase(root, { EVEJS_PLAYERBOTS_MARKET_CONFIG: path.join(root, "docker/market-server.toml") }), path.resolve("/var/lib/evejs/market/market.sqlite"));
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
   const override = fs.readFileSync(path.join(__dirname, "../addons/playerbots/compose.override.yaml"), "utf8");
   assert.match(override, /EVEJS_PLAYERBOTS_MARKET_CONFIG: \$\{EVEJS_PLAYERBOTS_MARKET_CONFIG:-\/app\/docker\/market-server\.toml\}/);

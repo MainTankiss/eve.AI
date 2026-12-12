@@ -1372,6 +1372,27 @@ function getInstanceSummary(instanceID) {
   return summary ? cloneValue(summary) : null;
 }
 
+// R14-C: frozen summary views. filterSummaryList used to cloneValue every
+// summary on every list call — the per-system sweep of the site pass and the
+// reconcile fast path each paid a JSON-style clone per instance per call
+// (~106 ms of copyJsonValue in the PostR13 capture). A summary is a pure
+// projection of its cached instance (buildInstanceSummary reads scalars and
+// shares the nested objects by reference), and a cached instance is never
+// written in place — a mutation stores a new instance object — so one frozen
+// clone per instance serves every cache generation and every caller.
+// Callers read; a write into a view throws instead of reaching the cache,
+// the same contract getInstanceReadOnly already carries.
+const summaryViewsByInstance = new WeakMap();
+function frozenSummaryView(instance, summary) {
+  if (!instance) return cloneValue(summary);
+  let view = summaryViewsByInstance.get(instance);
+  if (!view) {
+    view = deepFreezeValue(cloneValue(summary));
+    summaryViewsByInstance.set(instance, view);
+  }
+  return view;
+}
+
 function filterSummaryList(instanceIDs, options = {}) {
   const normalizedLifecycleFilter = Array.isArray(options.lifecycleStates)
     ? [...new Set(options.lifecycleStates.map((entry) => normalizeLifecycleState(entry)))]
@@ -1381,22 +1402,21 @@ function filterSummaryList(instanceIDs, options = {}) {
         : null
     );
 
-  return (Array.isArray(instanceIDs) ? instanceIDs : [])
-    .map((instanceID) => ensureCache().summariesByID.get(instanceID) || null)
-    .filter(Boolean)
-    .filter((summary) => {
-      if (options.activeOnly === true && !isActiveLifecycleState(summary.lifecycleState)) {
-        return false;
-      }
-      if (
-        normalizedLifecycleFilter &&
-        !normalizedLifecycleFilter.includes(summary.lifecycleState)
-      ) {
-        return false;
-      }
-      return true;
-    })
-    .map((summary) => cloneValue(summary));
+  // Shared frozen views instead of a clone per call; avoid three intermediate
+  // arrays on top.
+  const result = [];
+  if (!Array.isArray(instanceIDs) || instanceIDs.length === 0) return result;
+  const summaries = ensureCache().summariesByID;
+  const instances = ensureCache().instancesByID;
+  for (let i = 0; i < instanceIDs.length; i++) {
+    if (!(i in instanceIDs)) continue;
+    const summary = summaries.get(instanceIDs[i]);
+    if (!summary) continue;
+    if (options.activeOnly === true && !isActiveLifecycleState(summary.lifecycleState)) continue;
+    if (normalizedLifecycleFilter && !normalizedLifecycleFilter.includes(summary.lifecycleState)) continue;
+    result.push(frozenSummaryView(instances.get(instanceIDs[i]), summary));
+  }
+  return result;
 }
 
 function listInstanceSummariesBySystem(solarSystemID, options = {}) {

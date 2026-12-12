@@ -8,6 +8,7 @@
 // the Jita seed market only as a fallback.
 
 const worldData = require("../../space/worldData");
+const { cloneValue } = require("../../common/clone"); // R16-P28: walk clone, identical JSON semantics to the round trips it replaces below
 
 // Keep the original Barren recipe as a fallback for colonies already in flight.
 const PLAN = Object.freeze({
@@ -199,11 +200,11 @@ function buildAdvancedTierNetworkPlan(planetTypeID, commandCenterTypeID, extract
     if (tier <= 0 || tier > maxTier || state.visiting.has(product)) return null;
     if (state.processByProduct.has(product)) return state;
     const processTypeID = tier === 1 ? factoryTypeID : advancedFactoryTypeID;
-    const choices = (schematicsByOutput.get(product) || []).filter((schematic) =>
-      Number(staticData.getCommodityTier(product)) === tier &&
-      Array.isArray(schematic.pinTypeIDs) && schematic.pinTypeIDs.includes(Number(processTypeID)),
-    );
-    for (const schematic of choices) {
+    // The product tier above is invariant for this recursive call. Avoid
+    // building a filtered choices array and looking up the same tier again.
+    for (const schematic of schematicsByOutput.get(product) || []) {
+      if (!Array.isArray(schematic.pinTypeIDs) ||
+          !schematic.pinTypeIDs.includes(Number(processTypeID))) continue;
       const branch = cloneState(state);
       branch.visiting.add(product);
       let feasible = true;
@@ -256,17 +257,20 @@ function buildAdvancedTierNetworkPlan(planetTypeID, commandCenterTypeID, extract
 
   function hasSustainableRoutes(processLines) {
     return processLines.every((producer) => {
-      const requiredPerProducerCycle = processLines.reduce((total, consumer) => {
-        const matchingInputs = consumer.inputTypeIDs.map(Number).flatMap((typeID, index) =>
-          typeID === Number(producer.outputTypeID) ? [index] : [],
-        );
-        if (!matchingInputs.length) return total;
-        const producerCycle = Number(producer.cycleTime) || 1;
+      let requiredPerProducerCycle = 0;
+      const producerTypeID = Number(producer.outputTypeID);
+      const producerCycle = Number(producer.cycleTime) || 1;
+      for (const consumer of processLines) {
         const consumerCycle = Number(consumer.cycleTime) || producerCycle;
-        return total + matchingInputs.reduce((quantity, inputIndex) => quantity + Math.ceil(
-          Number(consumer.inputQuantities[inputIndex]) * producerCycle / consumerCycle,
-        ), 0);
-      }, 0);
+        let requiredByConsumer = 0;
+        for (let index = 0; index < consumer.inputTypeIDs.length; index += 1) {
+          if (Number(consumer.inputTypeIDs[index]) !== producerTypeID) continue;
+          requiredByConsumer += Math.ceil(
+            Number(consumer.inputQuantities[index]) * producerCycle / consumerCycle,
+          );
+        }
+        requiredPerProducerCycle += requiredByConsumer;
+      }
       return requiredPerProducerCycle <= Number(producer.outputQuantity);
     });
   }
@@ -390,9 +394,22 @@ function candidatePlanets(solarSystemID, characterID, options = {}) {
   const ownColonies = new Set(planetRuntime.listColoniesForCharacter(characterID)
     .map((colony) => Number(colony.planetID)));
   const { planets, coverage } = options.systemCoverage || getSystemColonyCoverage(solarSystemID);
+  // Feasibility depends on planet type and the pilot's tier limits.
+  // Coverage only ranks already feasible recipes; it cannot make a recipe
+  // feasible or infeasible. Reuse booleans within this synchronous search,
+  // never a mutable plan or a persistent cache of dynamic colony state.
+  const eligibility = options.networkEligibilityByPlanetType || new Map();
+  const skillLevel = Math.max(0, Number(options.commandCenterUpgradeLevel) || 0);
+  const maxTier = Number(options.maxPlanetaryTier) || 0;
   return planets
-    .filter((celestial) => !ownColonies.has(Number(celestial.itemID)) &&
-      getNetworkPlan(celestial, coverage, options))
+    .filter((celestial) => {
+      if (ownColonies.has(Number(celestial.itemID))) return false;
+      const key = `${Number(celestial.typeID) || 0}:${skillLevel}:${maxTier}`;
+      if (!eligibility.has(key)) {
+        eligibility.set(key, Boolean(getNetworkPlan(celestial, coverage, options)));
+      }
+      return eligibility.get(key);
+    })
     // First cover planet classes, then spread extractors across planets of
     // that class. Resource selection balances the P0 recipes within each class.
     .sort((left, right) =>
@@ -719,7 +736,7 @@ function planForOperation(operation) {
   const savedPlan = operation && operation.piPlan;
   if (savedPlan && [2, PI_PLAN_VERSION].includes(Number(savedPlan.planVersion)) &&
       Number(savedPlan.planetTypeID) === planetTypeID) {
-    return JSON.parse(JSON.stringify(savedPlan));
+    return cloneValue(savedPlan);
   }
   const dynamicPlan = getNetworkPlan({ typeID: planetTypeID }, null, {
     commandCenterUpgradeLevel: Number(operation && operation.commandCenterUpgradeLevel) || 0,
@@ -755,7 +772,7 @@ function saveColonyTarget(operation, bot, solarSystemID, kit, selectedPlanet = n
     planetID: Number(planet.itemID),
     solarSystemID: Number(planet.solarSystemID),
     commandCenterUpgradeLevel,
-    piPlan: JSON.parse(JSON.stringify(plan)),
+    piPlan: cloneValue(plan),
     ...plan,
   });
   kit.save(operation);
@@ -807,6 +824,9 @@ function compatibleColonyHaulers(bot, volume) {
   );
 }
 
+// Pending is distinct from an authoritative empty search. Never start a
+// wide-search miss cooldown just because the worker has not answered.
+const COLONY_MARKET_PENDING = Symbol("colony-market-pending");
 function planAutonomousColony(bot, options) {
   const inventory = require("./playerBotInventoryRuntime");
   const economy = require("./playerBotEconomyRuntime");
@@ -818,23 +838,35 @@ function planAutonomousColony(bot, options) {
   const commandCenterUpgradeLevel = getCommandCenterUpgradeLevel(bot.characterID);
   const freeCargo = inventory.getCargoBayFree(bot);
   const sourcesByType = new Map();
+  let marketPending = false;
   function sourcesFor(typeID) {
     if (sourcesByType.has(typeID)) return sourcesByType.get(typeID);
     const owned = currentStationID && inventory.countHangar(bot, currentStationID, typeID)
       ? [{ typeID, stationID: currentStationID, price: 0, jita: false }] : [];
-    const offers = economy.listSellOffers(typeID).map((offer) => ({
-      typeID,
-      stationID: Number(offer.stationID),
-      price: Number(offer.price),
-      quantity: Number(offer.quantity),
-      jita: economy.isJitaStation(offer.stationID) && options.systemID !== jitaSystemID,
-    })).filter((offer) => offer.price > 0 && offer.price <= MAX_KIT_SPEND && offer.quantity >= 1 &&
-      (economy.isJitaStation(offer.stationID) ||
-       systems.has(Number(worldData.getStationByID(offer.stationID)?.solarSystemID))));
-    offers.sort((left, right) => left.price - right.price ||
+    const offers = economy.getColonyPlanningOffers(typeID, MAX_KIT_SPEND);
+    if (offers === null) {
+      marketPending = true;
+      sourcesByType.set(typeID, []);
+      return [];
+    }
+    // Select one best local and one best Jita offer without sorting or
+    // allocating a new record for every station. Keep original tie breaks.
+    const compare = (left, right) => left.price - right.price ||
       Number(right.stationID === currentStationID) - Number(left.stationID === currentStationID) ||
-      left.stationID - right.stationID);
-    const sources = [...owned, offers.find((offer) => !offer.jita), offers.find((offer) => offer.jita)].filter(Boolean);
+      left.stationID - right.stationID;
+    let local = null, jita = null;
+    for (const offer of offers) {
+      const stationID = Number(offer.stationID);
+      const inJita = economy.isJitaStation(stationID);
+      if (!inJita && !systems.has(Number(worldData.getStationByID(stationID)?.solarSystemID))) continue;
+      const isJita = inJita && options.systemID !== jitaSystemID;
+      const best = isJita ? jita : local;
+      if (!best || compare(offer, best) < 0) {
+        const candidate = { typeID, stationID, price: Number(offer.price), jita: isJita };
+        if (isJita) jita = candidate; else local = candidate;
+      }
+    }
+    const sources = [...owned, local, jita].filter(Boolean);
     sourcesByType.set(typeID, sources);
     return sources;
   }
@@ -860,9 +892,12 @@ function planAutonomousColony(bot, options) {
 
   let fallback = null;
   const kitsByCenter = new Map();
+  const networkEligibilityByPlanetType = new Map();
   for (const candidate of candidates) {
     const { systemID, colonyStationID, systemCoverage } = candidate;
-    const planets = candidatePlanets(systemID, bot.characterID, { commandCenterUpgradeLevel, systemCoverage });
+    const planets = candidatePlanets(systemID, bot.characterID, {
+      commandCenterUpgradeLevel, systemCoverage, networkEligibilityByPlanetType,
+    });
     for (const planet of planets) {
       const typeID = getCommandCenterTypeID(planet.typeID);
       if (!kitsByCenter.has(typeID)) {
@@ -892,11 +927,11 @@ function planAutonomousColony(bot, options) {
         supply: kit.legs.map(({ typeID: itemTypeID, stationID }) => ({ typeID: itemTypeID, stationID })),
         requiresJita,
       };
-      if (!requiresJita) return plan;
+      if (!requiresJita) return marketPending ? COLONY_MARKET_PENDING : plan;
       if (!fallback) fallback = plan;
     }
   }
-  return fallback;
+  return marketPending ? COLONY_MARKET_PENDING : fallback;
 }
 
 function advancePlannedColonySupply(operation) {
@@ -912,8 +947,11 @@ async function selectStockedColonyTarget(operation, bot, kit, inventory, trade, 
   const commandCenterUpgradeLevel = getCommandCenterUpgradeLevel(bot.characterID);
   const systems = new Set([Number(operation.solarSystemID) || jitaSystemID, jitaSystemID]);
   const candidates = preferred ? [preferred] : [];
+  const networkEligibilityByPlanetType = new Map();
   for (const systemID of systems) {
-    candidates.push(...candidatePlanets(systemID, bot.characterID, { commandCenterUpgradeLevel }));
+    candidates.push(...candidatePlanets(systemID, bot.characterID, {
+      commandCenterUpgradeLevel, networkEligibilityByPlanetType,
+    }));
   }
   // Keep only the first ranked planet per center type to avoid repeated quotes.
   const byCenter = new Map();
@@ -1361,7 +1399,7 @@ async function advanceColony(operation, bot, kit) {
         });
       if (!fallbackPlan || Number(fallbackPlan.piTier) >= previousTier) return false;
       plan = fallbackPlan;
-      Object.assign(operation, plan, { piPlan: JSON.parse(JSON.stringify(plan)) });
+      Object.assign(operation, plan, { piPlan: cloneValue(plan) });
       candidate = buildCandidate(plan);
       kit.save(operation);
       if (typeof kit.record === "function") {
@@ -1466,5 +1504,6 @@ module.exports = {
   getNetworkPlan,
   hasColonySkill,
   planAutonomousColony,
+  COLONY_MARKET_PENDING,
   _testing: { getSystemColonyCoverage, planForOperation, buyOneWithQuoteRefresh, findBestSpot, prewarmColonyBestSpot, clearBestSpotCache: () => colonyBestSpotCache.clear() },
 };

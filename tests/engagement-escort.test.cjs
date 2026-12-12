@@ -96,6 +96,11 @@ function escortEncounter(mode = "security", initialTargetID = 99) {
       },
       commandReturnBay() { events.push("recall"); },
     },
+    "../../common/clone": {
+      // R16-P25: the runtime now clones via the stock common/clone walk;
+      // JSON round trip with the same undefined/null passthrough is identical.
+      cloneValue: (value) => (value === undefined || value === null ? value : JSON.parse(JSON.stringify(value))),
+    },
     "./playerBotAutonomyRuntime": { wakeIndustryCycleStep: async () => {} },
     "./playerBotCombatDecisionRuntime": require(path.join(root, "playerBotCombatDecisionRuntime")),
     "./playerBotCombatFitRuntime": { buildCombatFitSnapshot: () => ({

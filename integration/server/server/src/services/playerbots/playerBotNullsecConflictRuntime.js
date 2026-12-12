@@ -117,7 +117,12 @@ function listConflictsForBot(bot) {
   const corporationID = positiveID(character.corporationID || bot.corporationID);
   if (!corporationID) return [];
   const allianceID = getAllianceID(corporationID);
-  const structures = require("../structure/structureState").listStructures()
+  // R16-P28: read-only pass over scalars — peek the live rows instead of
+  // deep-cloning every structure in the universe (see peekStructures).
+  const structureState = require("../structure/structureState");
+  const structures = (typeof structureState.peekStructures === "function"
+    ? structureState.peekStructures()
+    : structureState.listStructures())
     .filter((structure) => positiveID(structure.ownerCorpID || structure.ownerID) === corporationID ||
       (allianceID > 0 && getAllianceID(structure.ownerCorpID || structure.ownerID) === allianceID))
     .filter((structure) => isActiveNullsecStructure(structure, structure.solarSystemID));

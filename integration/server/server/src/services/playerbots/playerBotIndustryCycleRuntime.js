@@ -9,6 +9,7 @@
 // never touched by this path.
 
 const { createTableRepository } = require("../../gameStore/tableRepository");
+const { cloneValue } = require("../../common/clone"); // R16-P28: walk clone, identical JSON semantics to the round trips it replaces below
 const characterState = require("../character/characterState");
 function readCharacterRecord(characterID) {
   const reader = characterState.peekCharacterRecord || characterState.readSharedCharacterRecord || characterState.getCharacterRecord;
@@ -101,7 +102,7 @@ function normalizePositiveInteger(value) {
 }
 
 function readCycleMap() {
-  return JSON.parse(JSON.stringify(readSharedCycleMap()));
+  return cloneValue(readSharedCycleMap());
 }
 
 function readSharedCycleMap() {
@@ -210,7 +211,7 @@ function saveCycle(cycle, options = {}) {
     }
   }
   cycle.updatedAt = new Date().toISOString();
-  const record = JSON.parse(JSON.stringify(cycle));
+  const record = cloneValue(cycle);
   const result = repo.write(TABLE, `/${CYCLE_RECORD_PREFIX}${key}`, {
     playerBotIndustryCycleRecord: record,
   });
@@ -244,7 +245,7 @@ function readCorporateListings() {
   repo.ensureTable(TABLE);
   const result = repo.read(TABLE, CORPORATE_LISTINGS_PATH);
   return result.success && result.data && typeof result.data === "object"
-    ? JSON.parse(JSON.stringify(result.data))
+    ? cloneValue(result.data)
     : {};
 }
 
@@ -319,7 +320,7 @@ function peekCycle(characterID) {
 
 function getCycle(characterID) {
   const cycle = readCycleRecord(characterID);
-  return cycle ? JSON.parse(JSON.stringify(cycle)) : null;
+  return cycle ? cloneValue(cycle) : null;
 }
 
 function findExpiredCorporateOutput(bot) {
@@ -410,7 +411,7 @@ function listCycles() {
 }
 
 function listActiveCycles() {
-  return listActiveCycleRecords().map(cycle => JSON.parse(JSON.stringify(cycle)));
+  return listActiveCycleRecords().map(cycle => cloneValue(cycle));
 }
 
 // Read-only references for hot director/capacity scans. Keep public list APIs
@@ -2676,7 +2677,7 @@ function reconcileCompletedDoneCycles() {
     if (!entry || entry.stage !== "done" || entry.pending) continue;
     const status = String(entry.status || "").toLowerCase();
     if (!["blocked", "active", "holding"].includes(status)) continue;
-    const cycle = JSON.parse(JSON.stringify(entry));
+    const cycle = cloneValue(entry);
     cycle.status = "completed";
     cycle.loadSheddingPaused = false;
     delete cycle.loadSheddingPausedAtMs;
@@ -2695,7 +2696,7 @@ function retireCycleForRemovedPilot(characterID, reason = "The pilot was removed
   const current = readCycleRecord(characterID);
   if (!current || ["completed", "stopped", "failed", "cancelled", "canceled", "abandoned"]
     .includes(String(current.status || "").toLowerCase())) return false;
-  const cycle = JSON.parse(JSON.stringify(current));
+  const cycle = cloneValue(current);
   cycle.status = "stopped";
   cycle.pending = null;
   cycle.lastError = reason;

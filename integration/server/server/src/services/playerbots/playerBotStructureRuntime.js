@@ -1952,9 +1952,14 @@ function canCarryStructurePackage(bot, item) {
 }
 
 function getExistingDeployment(itemID, systemID = 0) {
+  const structureState = require("../structure/structureState");
   const structures = systemID
     ? worldData.getStructuresForSystem(systemID, { includeDestroyed: true })
-    : require("../structure/structureState").listStructures({ includeDestroyed: true });
+    // R16-P28: callers read scalars only (see markCorporationHeadquarters);
+    // peek live rows instead of deep-cloning the universe per lookup.
+    : (typeof structureState.peekStructures === "function"
+      ? structureState.peekStructures({ includeDestroyed: true })
+      : structureState.listStructures({ includeDestroyed: true }));
   return (structures || []).find((structure) =>
     Number(structure && structure.devFlags && structure.devFlags.structureDeploymentSourceItemID) === Number(itemID),
   ) || null;

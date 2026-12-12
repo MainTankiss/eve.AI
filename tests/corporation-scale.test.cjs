@@ -35,6 +35,8 @@ function economyFixture({ balance = 1000, config = {}, failFirst = false } = {})
   let timer, shutdown, attempts = 0;
   const dependencies = {
     "../../gameStore/tableRepository": { createTableRepository: () => repo },
+    // R16-P28: faithful walk-clone stub (stock common/clone is not in the overlay).
+    "../../common/clone": { cloneValue: (value) => structuredClone(value) },
     "../../gameStore": { registerShutdownHook(_name, callback) { shutdown = callback; } },
     "../account/walletState": {
       JOURNAL_ENTRY_TYPE: { GM_CASH_TRANSFER: 1, PLAYER_DONATION: 2 },
