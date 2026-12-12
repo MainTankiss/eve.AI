@@ -15,13 +15,12 @@ Windows-native and unpacked installs all receive the same files and checksums.
 
 ## Fixes
 
-### Installer rollback parity
+### Installer rollback parity (verified, no change required)
 
-`rollback.py` existed twice in the tree — at the repository root and at
-`addons/playerbots/rollback.py` — with **different contents** (2981 vs 3057 bytes). The
-repository root doubles as an unpacked release, so `tests/repository-layout.test.cjs`
-requires both copies to be byte-identical with `addons/playerbots/` as the source of
-truth. The root copy now matches `addons/playerbots/rollback.py` and the test passes.
+`tests/repository-layout.test.cjs` requires the repository-root `rollback.py` to match
+`addons/playerbots/rollback.py` byte for byte. On upstream `main` both files are already
+identical (sha `537bc2e26610...`); verified by checking out `d87daeb` fresh and running
+the layout test — it passes. Nothing needed fixing here.
 
 ### Trade policy reads without a deep clone
 
