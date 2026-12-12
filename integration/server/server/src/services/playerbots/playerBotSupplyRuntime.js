@@ -8,6 +8,7 @@
 // regular contract authority, so items and ISK move with normal settlement.
 
 const log = require("../../utils/logger");
+const { cloneValue } = require("../../common/clone");
 
 const CONTRACT_TYPE_ITEM_EXCHANGE = 1;
 const SUPPLY_DISCOUNT = 0.95;
@@ -29,7 +30,7 @@ function listMaterialDemand(stationID) {
   const rawCycles = typeof cycleRuntime.listActiveCycleRecords === "function" ? cycleRuntime.listActiveCycleRecords() : cycleRuntime.listActiveCycles();
   const cycles = rawCycles
     .filter((cycle) => Number(cycle.stationID) === Number(stationID) && cycle.stage === "acquire-materials")
-    .map((cycle) => JSON.parse(JSON.stringify(cycle)));
+    .map(cloneValue);
   const demand = [];
   for (const cycle of cycles) {
     const buyer = resolveBotByID(cycle.characterID);

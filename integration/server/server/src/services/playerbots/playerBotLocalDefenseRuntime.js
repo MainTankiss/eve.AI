@@ -2,7 +2,8 @@
 
 // Persistent, synchronous reservation authority. Navigation/combat adapters
 // report actual observations; assignment alone is never arrival or success.
-const clone = (value) => JSON.parse(JSON.stringify(value));
+const { cloneValue } = require("../../common/clone");
+const clone = cloneValue;
 const positive = (value) =>
   Number.isSafeInteger(Number(value)) && Number(value) > 0;
 const priority = { escort: 1, damage: 2, web: 2, neut: 2, scram: 3 };

@@ -102,6 +102,11 @@ services:
       # Bot steps' share of each game-loop turn while no player is online.
       EVEJS_SCHEDULER_IDLE_ENTRY_BUDGET_MS: ${EVEJS_SCHEDULER_IDLE_ENTRY_BUDGET_MS:-100}
       EVEJS_PLAYERBOTS_COMPUTE_THREADS: ${EVEJS_PLAYERBOTS_COMPUTE_THREADS:-0}
+      # Total old-generation MB the playerbots compute worker pool may hold
+      # across all its workers; split evenly per worker so an 85%-of-threads
+      # pool stays inside a fixed heap budget instead of multiplying with
+      # thread count.
+      EVEJS_PLAYERBOTS_COMPUTE_HEAP_BUDGET_MB: ${EVEJS_PLAYERBOTS_COMPUTE_HEAP_BUDGET_MB:-2048}
       EVEJS_PLAYER_BOTS_BRAIN_REPLY_WAIT_MS: ${EVEJS_PLAYER_BOTS_BRAIN_REPLY_WAIT_MS:-10000}
       # Playerbots brain (addons/playerbots/brain): empty URL turns it off.
       EVEJS_PLAYER_BOTS_BRAIN_URL: ${EVEJS_PLAYER_BOTS_BRAIN_URL:-}

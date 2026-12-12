@@ -114,7 +114,9 @@ function readPolicyMap() {
   const data = result.success && result.data && typeof result.data === "object"
     ? result.data
     : {};
-  return JSON.parse(JSON.stringify(data));
+  // Callers only read scalar fields or replace the whole map before saving;
+  // returning the live read avoids a per-call deep clone (GC weight).
+  return data;
 }
 
 function savePolicyMap(policies) {
@@ -133,7 +135,9 @@ function readAutoBuyPolicyMap() {
   const data = result.success && result.data && typeof result.data === "object"
     ? result.data
     : {};
-  return JSON.parse(JSON.stringify(data));
+  // Callers only read scalar fields or replace the whole map before saving;
+  // returning the live read avoids a per-call deep clone (GC weight).
+  return data;
 }
 
 function saveAutoBuyPolicyMap(policies) {

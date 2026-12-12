@@ -44,9 +44,12 @@ function load(initial) {
     },
     flushTableSync() { return { success: true }; },
   };
+  const cloneValueMock = (v) => v === undefined || v === null ? v : JSON.parse(JSON.stringify(v));
   const fakeRequire = (name) => name.includes("tableRepository")
     ? { createTableRepository: () => repo }
-    : require(name);
+    : name === "../../common/clone"
+      ? { cloneValue: cloneValueMock }
+      : require(name);
   const context = { module: { exports: {} }, require: fakeRequire, process, console };
   vm.runInNewContext(source, context, { filename: file });
   return { api: context.module.exports, table, writes };
