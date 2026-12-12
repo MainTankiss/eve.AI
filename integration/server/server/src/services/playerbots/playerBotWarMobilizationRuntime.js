@@ -29,14 +29,12 @@ const ACCEPTED_BY_CHARACTER = 2;
 const CORPORATION_DIRECTOR = 1n;
 const repo = createTableRepository("service:playerbots", { strict: true });
 let mobilizationQueue = Promise.resolve();
+const { cloneValue } = require("../../common/clone");
+const clone = cloneValue;
 
 function positiveID(value) {
   const numeric = Math.trunc(Number(value));
   return Number.isSafeInteger(numeric) && numeric > 0 ? numeric : 0;
-}
-
-function clone(value) {
-  return JSON.parse(JSON.stringify(value));
 }
 
 function readState() {
