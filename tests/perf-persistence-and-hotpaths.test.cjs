@@ -106,6 +106,9 @@ test("task queue maintains O(|changed|) incremental index, O(1) dedupe, and dura
     "./playerBotInterruptRuntime": { hasPending: () => false, isBusy: () => false },
     "./playerBotLocalDefenseAdapter": { hasLease: () => false },
     "./playerBotCorporationPriorities": { recordCompletedTask: () => {} },
+    "../../common/clone": {
+      cloneValue: (v) => v === undefined || v === null ? v : JSON.parse(JSON.stringify(v)),
+    },
   });
 
   const first = await tasks.enqueueTaskDurable({

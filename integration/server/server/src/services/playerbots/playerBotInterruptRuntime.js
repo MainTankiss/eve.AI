@@ -4,7 +4,8 @@
 // The mailbox is separate from operation snapshots: a late transaction may
 // settle its ledger without overwriting a newly received emergency command.
 const PREFIX = "_playerBotInterrupt_";
-const clone = (value) => JSON.parse(JSON.stringify(value));
+const { cloneValue } = require("../../common/clone");
+const clone = cloneValue;
 const priorities = { engage: 1, mining: 2, retreat: 3, stop: 4 };
 const priority = (intent) =>
   intent?.kind === "mining" && intent.details?.action === "retreat"

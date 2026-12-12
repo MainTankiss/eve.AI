@@ -2,6 +2,7 @@
 
 const { isDeepStrictEqual } = require("node:util");
 const { createTableRepository } = require("../../gameStore/tableRepository");
+const { cloneValue } = require("../../common/clone");
 
 const TABLE = "playerBots";
 const STORAGE_PATH = "/_tasks";
@@ -320,9 +321,9 @@ function readQueue() {
 // Overlay writes avoid shallow-cloning the full task map.
 
 function cloneTask(task) {
-  return task && typeof task === "object"
-    ? JSON.parse(JSON.stringify(task))
-    : null;
+  // walk clone (common/clone) has identical JSON round-trip semantics and
+  // produces far less garbage at high bot counts.
+  return cloneValue(task);
 }
 
 function mutableTask(queue, taskID) {

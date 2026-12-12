@@ -1,4 +1,5 @@
 "use strict";
+const { cloneValue } = require("../../common/clone");
 
 // World seed (optional, operator-run): gives every corporation a near-equal
 // start in null-sec without simulating the travel, purchases and timers.
@@ -111,7 +112,7 @@ function load() {
 
 function writeSeedState(repo) {
   repo.ensureTable("playerBots");
-  repo.write("playerBots", STORE_PATH, JSON.parse(JSON.stringify({ ...state, queue: undefined })));
+  repo.write("playerBots", STORE_PATH, cloneValue({ ...state, queue: undefined }));
 }
 
 function save() {
