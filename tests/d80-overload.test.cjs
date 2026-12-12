@@ -108,5 +108,6 @@ test("one pilot's provisioning record copies that record only", () => {
   const text = source("playerBotProvisioningRuntime.js");
   const body = text.slice(text.indexOf("function getProvisioningRecord("), text.indexOf("// Skill typeIDs by name"));
   assert.doesNotMatch(body, /readState\(\)/);
-  assert.match(body, /JSON\.parse\(JSON\.stringify\(record\)\)/);
+  // R16-P29: detached copy via the walk clone (was a JSON round trip).
+  assert.match(body, /cloneValue\(record\)/);
 });

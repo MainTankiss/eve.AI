@@ -1,4 +1,4 @@
-# Playerbots 0.2.152.19 for native EveJS (EVEJS Launcher)
+# Playerbots 0.2.152.20 for native EveJS (EVEJS Launcher)
 
 This package runs Playerbots inside a native Windows EveJS server managed by
 EVEJS Launcher, with no Docker. It carries the Luna update by

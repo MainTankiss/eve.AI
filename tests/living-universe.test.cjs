@@ -158,7 +158,14 @@ test("social: ads only when backed; a player's recruitment ad brings a trickle; 
     d.sessions = () => ({ findSessionByCharacterID: () => ({ characterID: 900 }) });
     d.corpRegistry = () => ({ canManageRecruitment: () => true });
     d.story = () => ({ record() {} });
-    const out = social.onPlayerChat({ authorCharacterID: 900, message: "Corp recruiting, x up for our corp", systemID: 30000142 });
+    const random = Math.random;
+    let out;
+    try {
+      Math.random = () => 0;
+      out = social.onPlayerChat({ authorCharacterID: 900, message: "Corp recruiting, x up for our corp", systemID: 30000142 });
+    } finally {
+      Math.random = random;
+    }
     assert.ok(out.joined >= 1 && out.joined <= 2, `a trickle: ${out && out.joined}`);
     assert.equal(social.onPlayerChat({ authorCharacterID: 900, message: "recruiting again", systemID: 30000142 }), null, "one ad an hour counts");
     // Commands and relations.

@@ -247,7 +247,7 @@ function combatSeeded(corporationID, now = Date.now()) {
         const corp = Math.trunc(Number(bot.corporationID) || 0);
         const row = tally.get(corp) || [0, 0];
         row[0] += 1;
-        const typeID = Math.trunc(Number((characters.getCharacterRecord(Number(bot.characterID)) || {}).shipTypeID) || 0);
+        const typeID = Math.trunc(Number(((characters.readSharedCharacterRecord || characters.peekCharacterRecord || characters.getCharacterRecord)(Number(bot.characterID)) || {}).shipTypeID) || 0);
         const groupID = typeID ? Math.trunc(Number((registry.resolveItemByTypeID(typeID) || {}).groupID) || 0) : 0;
         if (typeID && typeID !== 670 && groupID && !NON_COMBAT_GROUPS.has(groupID)) row[1] += 1;
         tally.set(corp, row);

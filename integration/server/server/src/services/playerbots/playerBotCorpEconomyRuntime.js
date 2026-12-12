@@ -7,6 +7,7 @@
 // wallet roles. No ISK is created: every transfer has a payer.
 
 const { createTableRepository } = require("../../gameStore/tableRepository");
+const { cloneValue } = require("../../common/clone"); // R16-P28: walk clone, identical JSON semantics to the round trip it replaces below
 const {
   JOURNAL_ENTRY_TYPE,
   getCharacterWallet,
@@ -60,7 +61,7 @@ function readStateSnapshot() {
 }
 
 function readState() {
-  return JSON.parse(JSON.stringify(readStateSnapshot()));
+  return cloneValue(readStateSnapshot());
 }
 
 function writeEconomy(path, value) {

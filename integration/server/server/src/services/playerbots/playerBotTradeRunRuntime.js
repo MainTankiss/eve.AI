@@ -91,7 +91,9 @@ function cheapestSource(economy, offers, hubStationID, otherHubIDs) {
 // most of it: { hubStationID, sourceStationID, maxSpend,
 // items: [{ typeID, quantity, referencePrice }] }, or null.
 const TRADE_POOL_SYMBOL = Symbol.for("evejs.playerbots.computePool.v1");
-const TRADE_HUB_CACHE_TTL_MS = 10_000;
+const TRADE_HUB_CACHE_TTL_MS = 30_000;
+const TRADE_PREWARM_RETRY_MS = 10_000;
+let nextPrewarmAt = 0;
 let tradeHubPlanCache = { economy: null, at: 0, byHub: new Map(), inFlight: false };
 
 function getTradeComputePool() {
@@ -107,10 +109,10 @@ function getTradeComputePool() {
 
 function clearHubPlanCache() {
   tradeHubPlanCache = { economy: null, at: 0, byHub: new Map(), inFlight: false };
+  nextPrewarmAt = 0;
 }
 
-function collectTradePrecomputePayload(economy, targetHubIDs) {
-  const itemsDemand = demand();
+function collectTradePrecomputePayload(economy, targetHubIDs, itemsDemand = demand(), snapshot = null) {
   const allHubStationIDs = [...new Set(
     Object.values(economy.REGIONAL_HUB_STATION_IDS || {}).map(positive).filter(Boolean),
   )];
@@ -123,7 +125,7 @@ function collectTradePrecomputePayload(economy, targetHubIDs) {
   const offersByType = {};
   const jitaStationSet = new Set();
   for (const entry of itemsDemand) {
-    const offers = economy.listSellOffers(entry.typeID) || [];
+    const offers = snapshot ? (snapshot.get(entry.typeID) || []) : (economy.listSellOffers(entry.typeID) || []);
     const serialized = [];
     for (const offer of offers) {
       const stationID = positive(offer && offer.stationID);
@@ -161,12 +163,25 @@ function prewarmHubPlans(targetHubIDs = null) {
       (!Array.isArray(targetHubIDs) || targetHubIDs.every((id) => tradeHubPlanCache.byHub.has(positive(id))))) {
     return false;
   }
-  const payload = collectTradePrecomputePayload(economy, targetHubIDs);
-  if (!payload) return false;
-  const snapshotEconomy = economy;
-  tradeHubPlanCache.inFlight = true;
-  Promise.resolve(pool.run("tradePrecomputeHubPlans", payload)).then((result) => {
-    if (tradeHubPlanCache.economy !== snapshotEconomy) return;
+  if (now < nextPrewarmAt) return false;
+  const cache = tradeHubPlanCache;
+  cache.inFlight = true;
+  nextPrewarmAt = now + TRADE_PREWARM_RETRY_MS;
+  Promise.resolve().then(async () => {
+    const itemsDemand = demand();
+    let snapshot = null;
+    if (typeof economy.preloadSellOffers === "function") {
+      snapshot = await economy.preloadSellOffers(itemsDemand.map(item => item.typeID));
+      if (!snapshot) return null; // do not fall back to a blocking catalog scan
+    }
+    if (tradeHubPlanCache !== cache) return null;
+    const payload = collectTradePrecomputePayload(economy, targetHubIDs, itemsDemand, snapshot);
+    if (!payload) return null;
+    return typeof pool.runOrNull === "function"
+      ? pool.runOrNull("tradePrecomputeHubPlans", payload)
+      : pool.run("tradePrecomputeHubPlans", payload);
+  }).then((result) => {
+    if (tradeHubPlanCache !== cache) return;
     const plans = result && result.plansByHub;
     if (!plans || typeof plans !== "object") return;
     tradeHubPlanCache.at = Date.now();
@@ -184,9 +199,7 @@ function prewarmHubPlans(targetHubIDs = null) {
       } : null);
     }
   }).catch(() => {}).finally(() => {
-    if (tradeHubPlanCache.economy === snapshotEconomy) {
-      tradeHubPlanCache.inFlight = false;
-    }
+    if (tradeHubPlanCache === cache) cache.inFlight = false;
   });
   return true;
 }
@@ -211,6 +224,12 @@ function planTradeRun(bot) {
         maxSpend,
         items: cached.items.map((item) => ({ ...item })),
       } : null;
+    }
+    // Cold plans are deferred, not rebuilt synchronously on the game thread.
+    // The director can assign other work while the read-only worker runs.
+    if (typeof economy.preloadSellOffers === "function") {
+      prewarmHubPlans();
+      return null;
     }
   }
   const otherHubIDs = new Set(Object.values(economy.REGIONAL_HUB_STATION_IDS || {}).map(positive)

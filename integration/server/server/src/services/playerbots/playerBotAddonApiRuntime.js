@@ -340,7 +340,7 @@ function createPlayerBotAddonApiRuntime(options = {}) {
       const nameOf = (kind, id) => {
         try {
           if (kind === "corp") { const record = require("../corporation/corporationState").getCorporationRecord(Number(id)) || {}; return String(record.corporationName || record.name || ""); }
-          if (kind === "pilot") { const record = require("../character/characterState").getCharacterRecord(Number(id)) || {}; return String(record.characterName || record.name || ""); }
+          if (kind === "pilot") { const cs = require("../character/characterState"); const record = (cs.readSharedCharacterRecord || cs.peekCharacterRecord || cs.getCharacterRecord)(Number(id)) || {}; return String(record.characterName || record.name || ""); }
           if (kind === "system") { const record = require("../../space/worldData").getSolarSystemByID(Number(id)) || {}; return String(record.solarSystemName || record.name || ""); }
         } catch (_) { /* unnamed */ }
         return "";

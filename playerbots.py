@@ -22,9 +22,11 @@ from __future__ import annotations
 
 import argparse
 import json
+import shutil
 import subprocess
 import sys
 import time
+from functools import lru_cache
 from pathlib import Path
 
 STATE_NAME = ".playerbots-install-state.json"
@@ -58,8 +60,15 @@ def compose_settings(target: Path, overrides: dict | None = None) -> dict:
     return settings
 
 
+@lru_cache(maxsize=1)
+def docker_executable() -> str:
+    # Resolve through PATH (shutil.which also finds .cmd/.bat shims on Windows,
+    # which CreateProcess cannot locate from the bare name "docker").
+    return shutil.which("docker") or "docker"
+
+
 def compose_command(target: Path, settings: dict, *arguments: str) -> list[str]:
-    command = ["docker", "compose"]
+    command = [docker_executable(), "compose"]
     if settings.get("projectName"):
         command += ["--project-name", settings["projectName"]]
     if settings.get("envFile"):

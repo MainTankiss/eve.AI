@@ -84,17 +84,25 @@ const deps = {
   names: lazy("./playerBotPlayerNamesRuntime"),
 };
 
+// R16-P30: scalar-only reads use the frozen shared normalized record
+// instead of getCharacterRecord's private deep clone (fallbacks preserved).
+function readCharacterRecord(characterID) {
+  const cs = deps.characters();
+  const reader = cs && (cs.readSharedCharacterRecord || cs.peekCharacterRecord || cs.getCharacterRecord);
+  return (typeof reader === "function" ? reader(characterID) : null) || {};
+}
+
 function positive(value) {
   const number = Math.trunc(Number(value) || 0);
   return number > 0 ? number : 0;
 }
 
 function context(bot, extra = {}) {
-  const character = deps.characters().getCharacterRecord(positive(bot.characterID)) || {};
+  const character = readCharacterRecord(positive(bot.characterID)) || {};
   const corporation = deps.corporations().getCorporationRecord(positive(character.corporationID)) || {};
   const system = deps.worldData().getSolarSystemByID(positive(extra.systemID || character.solarSystemID)) || {};
   const attacker = extra.attackerCharacterID || extra.intruderCharacterID
-    ? deps.characters().getCharacterRecord(positive(extra.attackerCharacterID || extra.intruderCharacterID)) || {}
+    ? readCharacterRecord(positive(extra.attackerCharacterID || extra.intruderCharacterID)) || {}
     : {};
   const playerID = positive(extra.attackerCharacterID || extra.intruderCharacterID);
   const allied = Boolean(playerID && ((positive(attacker.corporationID) && positive(attacker.corporationID) === positive(character.corporationID)) ||
@@ -327,7 +335,7 @@ function pointOf(entry) {
 }
 function locationLink(bot) {
   try {
-    const character = deps.characters().getCharacterRecord(positive(bot.characterID)) || {};
+    const character = readCharacterRecord(positive(bot.characterID)) || {};
     const systemID = positive(character.solarSystemID);
     if (!systemID) return "";
     const world = deps.worldData();
@@ -387,7 +395,7 @@ function audience(bot, kind, options = {}) {
   if (options.room || ["pm", "reply", "mention", "corp-reply", "fleet-reply"].includes(kind)) return { local: true, corp: true };
   const seen = audienceNow();
   let systemID = 0;
-  try { systemID = positive((deps.characters().getCharacterRecord(positive(bot.characterID)) || {}).solarSystemID); } catch (_) { systemID = 0; }
+  try { systemID = positive((readCharacterRecord(positive(bot.characterID)) || {}).solarSystemID); } catch (_) { systemID = 0; }
   return {
     local: !options.corpOnly && seen.systems.has(systemID),
     corp: seen.corporations.has(positive(bot.corporationID)),
@@ -520,7 +528,7 @@ async function say(bot, kind, values, options = {}) {
   }
   if (!text) text = canned(kind, values, id + Date.now() / 60_000);
   let systemID = 0;
-  try { systemID = positive((deps.characters().getCharacterRecord(id) || {}).solarSystemID); } catch (_) { systemID = 0; }
+  try { systemID = positive((readCharacterRecord(id) || {}).solarSystemID); } catch (_) { systemID = 0; }
   text = trimSalute(text, options.room || `system:${systemID}`);
   if (!text) return null;
   // Names a player would drag into chat become links.
@@ -559,7 +567,7 @@ const CALL_MS = 3 * 60_000;
 const calls = new Map(); // "corporationID:systemID" -> { at, by }
 function callKey(bot, details = {}) {
   let systemID = positive(details.systemID);
-  if (!systemID) { try { systemID = positive((deps.characters().getCharacterRecord(positive(bot.characterID)) || {}).solarSystemID); } catch (_) { systemID = 0; } }
+  if (!systemID) { try { systemID = positive((readCharacterRecord(positive(bot.characterID)) || {}).solarSystemID); } catch (_) { systemID = 0; } }
   return `${positive(bot.corporationID)}:${systemID}`;
 }
 function openCall(key, ms = CALL_MS) {
@@ -671,7 +679,7 @@ function onStructureAttacked(bot, details = {}) {
       if (structureStories.size > 500) structureStories.delete(structureStories.keys().next().value);
       const story = require("./playerBotStoryRuntime");
       const corp = String((require("../corporation/corporationState").getCorporationRecord(positive(bot.corporationID)) || {}).corporationName || "A corporation");
-      const systemID = positive((deps.characters().getCharacterRecord(positive(bot.characterID)) || {}).solarSystemID);
+      const systemID = positive((readCharacterRecord(positive(bot.characterID)) || {}).solarSystemID);
       story.record({ kind: "structure", importance: 2, systemID, corporationIDs: [positive(bot.corporationID)], text: story.told(Date.now() / 60_000, [
         `${corp}'s ${values.structure} is under attack; its pilots are scrambling to defend it.`,
         `Shots fired at ${values.structure}: ${corp} calls its pilots home.`,

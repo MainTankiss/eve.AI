@@ -1220,6 +1220,7 @@ async function dropOff(operation, bot, kit) {
   }
   if (typeof kit.sellLoot === "function") {
     const sale = await kit.sellLoot(operation, bot, plan.stationID, Object.keys(operation.haul || {}).map(Number));
+    if (sale && sale.pending) return { delayMs: 5_000 };
     return kit.finish(operation, `Exploration done: haul worth about ${value} put on the market at base` +
       `${sale && Number(sale.proceeds) ? ` (${isk(sale.proceeds)} sold so far)` : ""}.`);
   }

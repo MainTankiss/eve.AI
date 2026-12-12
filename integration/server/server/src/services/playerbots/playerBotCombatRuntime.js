@@ -34,6 +34,33 @@ const COMBAT_SITE_CACHE_MS = 15_000;
 const FAILED_SITE_COOLDOWN_MS = 60 * 60 * 1000;
 const combatSiteCache = new Map();
 const combatBaseCache = new Map();
+// R7: the previous TTL was checked only for the same key; unique searches
+// retained expired dungeon snapshots and candidate arrays indefinitely.
+const COMBAT_SITE_CACHE_MAX = 4096;
+const COMBAT_BASE_CACHE_MAX = 512;
+let nextCombatCacheSweep = 0;
+function pruneCombatCaches(now = Date.now()) {
+  if (now < nextCombatCacheSweep) return;
+  nextCombatCacheSweep = now + COMBAT_SITE_CACHE_MS;
+  for (const cache of [combatSiteCache, combatBaseCache]) {
+    for (const [key, entry] of cache) if (entry.expiresAt <= now) cache.delete(key);
+  }
+}
+function readCombatCache(cache, key, now = Date.now()) {
+  pruneCombatCaches(now);
+  const entry = cache.get(key);
+  if (!entry) return null;
+  cache.delete(key);
+  if (entry.expiresAt <= now) return null;
+  cache.set(key, entry); // LRU, without extending the freshness window.
+  return entry;
+}
+function writeCombatCache(cache, key, entry, max) {
+  pruneCombatCaches();
+  cache.delete(key);
+  while (cache.size >= max) cache.delete(cache.keys().next().value);
+  cache.set(key, entry);
+}
 
 function rosterForReading() {
   const runtime = require("./playerBotRuntime");
@@ -571,8 +598,8 @@ function resolveSiteDifficulty(instance, template = null) {
 function listCombatAnomaliesInSystem(systemID) {
   const numericSystemID = normalizeID(systemID);
   if (!numericSystemID) return [];
-  const cached = combatSiteCache.get(numericSystemID);
-  if (cached && cached.expiresAt > Date.now()) return cached.sites;
+  const cached = readCombatCache(combatSiteCache, numericSystemID);
+  if (cached) return cached.sites;
   const runtime = require("../dungeon/dungeonRuntime");
   const authority = require("../dungeon/dungeonAuthority");
   const sites = runtime.listActiveInstancesBySystem(numericSystemID, { full: true, readOnly: true })
@@ -591,7 +618,7 @@ function listCombatAnomaliesInSystem(systemID) {
       siteID: normalizeID(instance.metadata && instance.metadata.siteID),
       label: String(instance.metadata && instance.metadata.label || template && template.resolvedName || instance.templateID || "Combat Anomaly"),
     }));
-  combatSiteCache.set(numericSystemID, { expiresAt: Date.now() + COMBAT_SITE_CACHE_MS, sites });
+  writeCombatCache(combatSiteCache, numericSystemID, { expiresAt: Date.now() + COMBAT_SITE_CACHE_MS, sites }, COMBAT_SITE_CACHE_MAX);
   return sites;
 }
 
@@ -631,8 +658,8 @@ function findNearestCombatAnomalyBase(bot, fitProfile, maxHops = 20, options = {
     ? candidates.filter((candidate) => candidate.siteDifficulty <=
       Math.min(targetDifficulty, Number(fitProfile.maxSiteDifficulty) || targetDifficulty))
     : candidates);
-  const cached = combatBaseCache.get(cacheKey);
-  if (cached && cached.expiresAt > Date.now()) {
+  const cached = readCombatCache(combatBaseCache, cacheKey);
+  if (cached) {
     const eligible = limitCandidatesToTargetTier(cached.candidates);
     return selectAvailableAnomaly(eligible, bot, options.excludedSiteInstanceIDs) || {
       success: false,
@@ -709,7 +736,7 @@ function findNearestCombatAnomalyBase(bot, fitProfile, maxHops = 20, options = {
     left.territoryPriority - right.territoryPriority || left.hops - right.hops ||
     left.siteInstanceID - right.siteInstanceID);
   const eligibleCandidates = limitCandidatesToTargetTier(candidates);
-  combatBaseCache.set(cacheKey, { expiresAt: Date.now() + COMBAT_SITE_CACHE_MS, candidates });
+  writeCombatCache(combatBaseCache, cacheKey, { expiresAt: Date.now() + COMBAT_SITE_CACHE_MS, candidates }, COMBAT_BASE_CACHE_MAX);
   return selectAvailableAnomaly(eligibleCandidates, bot, options.excludedSiteInstanceIDs) || { success: false,
     message: candidates.length
       ? targetDifficulty

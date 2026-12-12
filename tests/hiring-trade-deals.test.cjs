@@ -270,8 +270,8 @@ test("hiring pauses the director and travel; deals reach trade runs, escorts, ra
   assert.match(read("playerBotHqStewardRuntime.js"), /playerBotMoonMiningRuntime"\)\.tend\(target, now\)/);
 });
 
-test("override: pilots come back a few at a time after it is switched off", () => {
-  const override = require(path.join(process.env.EVEJS_ROOT, "server/src/services/playerbots/playerBotOverrideRuntime"));
+test("override: pilots come back a few at a time after it is switched off", { skip: !ready }, () => {
+  const override = require(path.join(dir, "playerBotOverrideRuntime.js"));
   const saved = {};
   override._testing.setRepo({ ensureTable() {}, read: () => ({ success: true, data: saved.value }), write: (_t, _p, value) => { saved.value = value; } });
   override.set(true);

@@ -282,22 +282,8 @@ function pickupPlan(corporationID, short, hqStationID) {
 function purchasePlan(short, hqStationID) {
   const economy = deps.economy();
   const hubs = [...new Set([positive(economy.JITA_BUY_STATION_ID), ...Object.values(economy.REGIONAL_HUB_STATION_IDS || {}).map(positive)].filter(Boolean))];
-  const rows = [];
-  for (const hubID of hubs) {
-    const items = [];
-    let value = 0;
-    for (const [typeID, quantity] of short) {
-      let offers = [];
-      try { offers = (economy.listSellOffers(typeID) || []).filter((offer) => positive(offer.stationID) === hubID && Number(offer.quantity) > 0 && Number(offer.price) > 0); } catch (_) { offers = []; }
-      if (!offers.length) continue;
-      const cheapest = offers.sort((a, b) => Number(a.price) - Number(b.price))[0];
-      const available = offers.reduce((total, offer) => total + Number(offer.quantity), 0);
-      const take = Math.min(quantity, available);
-      items.push({ typeID, quantity: take, referencePrice: Number(cheapest.price) });
-      value += take * Number(cheapest.price);
-    }
-    if (items.length) rows.push({ hubID, items: items.slice(0, MAX_HAUL_TYPES), coverage: items.length / short.size, value });
-  }
+  const rows = economy.getStockPlanningCandidates([...short].map(([typeID, quantity]) => ({ typeID, quantity })), hubs);
+  if (rows === null) return undefined; // cold snapshot: retry without starting the two-hour cooldown
   if (!rows.length) return null;
   const bestCoverage = Math.max(...rows.map((row) => row.coverage));
   const good = rows.filter((row) => row.coverage >= bestCoverage * 0.8)
@@ -343,15 +329,17 @@ function planHaul(bot) {
   try { members = (typeof deps.bots().getPlanningRoster === "function" ? deps.bots().getPlanningRoster() : deps.bots().listBots()).filter((entry) => positive(entry.corporationID) === corporationID); } catch (_) { members = []; }
   const short = shortfall(corporationID, members, officeID);
   if (!short.size) return null;
-  haulStartedAt.set(corporationID, Date.now());
   const pickup = pickupPlan(corporationID, short, hqStationID);
   if (pickup) {
+    haulStartedAt.set(corporationID, Date.now());
     stats.hauls += 1;
     stats.lastHaul = `${bot.characterName}: ${pickup.items.length} kinds from corp hangar ${pickup.stationID} to ${hqStationID}`;
     return { sourceStationID: pickup.stationID, hubStationID: hqStationID, maxSpend: 0, items: pickup.items,
       stock: { corporationID, pickupOfficeStationID: pickup.stationID } };
   }
   const purchase = purchasePlan(short, hqStationID);
+  if (purchase === undefined) return null;
+  haulStartedAt.set(corporationID, Date.now());
   if (!purchase) return null;
   const funded = fund(bot, corporationID, purchase.value * 1.1);
   if (!funded) return null;

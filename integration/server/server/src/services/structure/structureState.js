@@ -2126,7 +2126,12 @@ function listStructuresForSystem(solarSystemID, options = {}) {
   if (!numericSystemID) {
     return [];
   }
-  return listStructures(options).filter((entry) => entry.solarSystemID === numericSystemID);
+  // Refresh once as in listStructures, but detach only the requested system.
+  if (options.refresh !== false) tickStructures(Date.now());
+  const includeDestroyed = options.includeDestroyed === true;
+  return ensureStructureCache().rows
+    .filter((entry) => entry.solarSystemID === numericSystemID && (includeDestroyed || !entry.destroyedAt))
+    .map((entry) => cloneValue(entry));
 }
 
 // Live cache rows, not cloned, and never a tick. Read-only: a caller that

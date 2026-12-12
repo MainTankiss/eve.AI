@@ -830,6 +830,9 @@ const transientPaths = {};   // table name → Set of cache paths excluded from 
 // table name → { pathSet, index }: indexTransientRows' last result, dropped
 // whenever that table's marker set changes.
 const transientRowIndexes = new Map();
+// Lazily indexed by the first two path components for single-prefix removal.
+// The marker Set remains authoritative; the buckets are only lookup aids.
+const transientPrefixBuckets = new Map();
 const flushBaselines = {};   // sqlite table → Map(key → last-persisted JSON string)
 const inFlightFlushes = new Map(); // sqlite table → exact unacknowledged operation
 const deferredReceipts = new Map();
@@ -942,43 +945,80 @@ function getTransientPathSet(table) {
   return transientPaths[table];
 }
 
+function transientBucketKeys(marker) {
+  if (marker === "/") return [];
+  const first = marker.indexOf("/", 1);
+  if (first < 0) return [marker];
+  const second = marker.indexOf("/", first + 1);
+  return [marker.slice(0, first), second < 0 ? marker : marker.slice(0, second)];
+}
+
+function updateTransientBuckets(buckets, marker, adding) {
+  for (const key of transientBucketKeys(marker)) {
+    let bucket = buckets.get(key);
+    if (adding) {
+      if (!bucket) { bucket = new Set(); buckets.set(key, bucket); }
+      bucket.add(marker);
+    } else if (bucket) {
+      bucket.delete(marker);
+      if (!bucket.size) buckets.delete(key);
+    }
+  }
+}
+
+function getTransientBuckets(table, pathSet) {
+  let buckets = transientPrefixBuckets.get(table);
+  if (!buckets) {
+    buckets = new Map();
+    for (const marker of pathSet) updateTransientBuckets(buckets, marker, true);
+    transientPrefixBuckets.set(table, buckets);
+  }
+  return buckets;
+}
+
 function clearTransientPathsForPrefixes(table, pathKeys) {
   const normalizedPaths = new Set(
     (Array.isArray(pathKeys) ? pathKeys : [pathKeys])
       .map(normalizeTransientPath),
   );
   const pathSet = transientPaths[table];
-  if (!pathSet || pathSet.size === 0 || normalizedPaths.size === 0) {
-    return [];
-  }
+  if (!pathSet || pathSet.size === 0 || normalizedPaths.size === 0) return [];
 
   if (normalizedPaths.has("/")) {
     const clearedPaths = [...pathSet];
     pathSet.clear();
+    transientPrefixBuckets.delete(table);
     transientRowIndexes.delete(table);
     return clearedPaths;
   }
 
+  let buckets = transientPrefixBuckets.get(table);
+  let candidates = pathSet;
+  if (normalizedPaths.size === 1) {
+    const prefix = normalizedPaths.values().next().value;
+    const keys = transientBucketKeys(prefix);
+    buckets = getTransientBuckets(table, pathSet);
+    candidates = buckets.get(keys[keys.length - 1]);
+    if (!candidates) return [];
+  }
   const clearedPaths = [];
-  for (const candidatePath of [...pathSet]) {
-    // A transient marker is cleared when any of its path ancestors is in the
-    // removal set. Walking the candidate's usually-one-or-two ancestors keeps
-    // a 5,000-row bulk cleanup O(markers * path depth), instead of rescanning
-    // and copying the whole marker set once per removed row.
+  // Deleting the current entry from a Set does not skip later entries.
+  // Both the full Set and individual buckets retain marker insertion order.
+  for (const candidatePath of candidates) {
     let candidateAncestor = candidatePath;
     while (candidateAncestor && candidateAncestor !== "/") {
       if (normalizedPaths.has(candidateAncestor)) {
         pathSet.delete(candidatePath);
+        if (buckets) updateTransientBuckets(buckets, candidatePath, false);
         clearedPaths.push(candidatePath);
-        transientRowIndexes.delete(table);
         break;
       }
       const separatorIndex = candidateAncestor.lastIndexOf("/");
       candidateAncestor = separatorIndex > 0
-        ? candidateAncestor.slice(0, separatorIndex)
-        : "/";
+        ? candidateAncestor.slice(0, separatorIndex) : "/";
     }
   }
+  if (clearedPaths.length) transientRowIndexes.delete(table);
   return clearedPaths;
 }
 
@@ -987,19 +1027,14 @@ function setTransientPath(table, pathKey, enabled = true) {
 }
 
 function isTransientPath(table, pathKey) {
-  const normalizedPath = normalizeTransientPath(pathKey);
+  let candidate = normalizeTransientPath(pathKey);
   const pathSet = transientPaths[table];
-  if (!pathSet || pathSet.size === 0) {
-    return false;
-  }
-  for (const transientPath of pathSet) {
-    if (
-      transientPath === "/" ||
-      normalizedPath === transientPath ||
-      normalizedPath.startsWith(`${transientPath}/`)
-    ) {
-      return true;
-    }
+  if (!pathSet || pathSet.size === 0) return false;
+  if (pathSet.has("/")) return true;
+  while (candidate !== "/") {
+    if (pathSet.has(candidate)) return true;
+    const separator = candidate.lastIndexOf("/");
+    candidate = separator > 0 ? candidate.slice(0, separator) : "/";
   }
   return false;
 }
@@ -1024,6 +1059,8 @@ function setTransientPaths(table, pathKeys, enabled = true) {
     for (const normalizedPath of normalizedPaths) {
       if (!pathSet.has(normalizedPath)) {
         pathSet.add(normalizedPath);
+        const buckets = transientPrefixBuckets.get(table);
+        if (buckets) updateTransientBuckets(buckets, normalizedPath, true);
         transientRowIndexes.delete(table);
       }
       // A row that was already on disk must leave it. The full diff found it

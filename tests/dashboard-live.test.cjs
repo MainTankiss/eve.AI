@@ -126,7 +126,7 @@ test("the dashboard snapshot stays fresh when it is cheap to build", (t) => {
     characters: stub({ peekCharacterRecord: () => ({ corporationID: 98000001, solarSystemID: 30000142 }) }),
     corporations: { getCorporationRecord: () => ({ corporationName: "Corp" }), getAllianceRecord: () => null },
     factions: {},
-    space: { getStatusSummary: () => ({}) },
+    space: { getStatusSummary: () => ({}), isShownOnline: () => false },
     operations: { listOperations: () => [], listActiveOperationRecords: () => [] },
     industryCycles: { listActiveCycleRecords: () => [] },
     directorAssignments: { getBotDirectorAssignment: () => ({}) },

@@ -645,7 +645,9 @@ function buildSnapshot() {
   // The ship a pilot flies, by name, so its chat talks about the real hull.
   const shipOf = (bot) => {
     try {
-      const typeID = positive((require("../character/characterState").getCharacterRecord(positive(bot.characterID)) || {}).shipTypeID);
+      const cs = require("../character/characterState");
+      const rec = (cs.readSharedCharacterRecord || cs.peekCharacterRecord || cs.getCharacterRecord)(positive(bot.characterID)) || {};
+      const typeID = positive(rec.shipTypeID);
       return typeID ? String((require("../inventory/itemTypeRegistry").resolveItemByTypeID(typeID) || {}).name || "") : "";
     } catch (_) { return ""; }
   };

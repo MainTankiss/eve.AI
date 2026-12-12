@@ -104,7 +104,7 @@ function loadSchedulerWorker({ env = {}, nowMs = 1_000_000, initialJobs = {} } =
         return { createOrderedProcessHost: (cfg) => { host = cfg; } };
       }
       if (spec.endsWith("gameStore")) return db;
-      if (spec.endsWith("utils/logger")) return { info() {}, warn() {}, error() {}, debug() {} };
+      if (spec.replaceAll("\\", "/").endsWith("utils/logger")) return { info() {}, warn() {}, error() {}, debug() {} };
       if (spec.endsWith("scheduledJobStates")) return { DEAD_LETTER_JOB_STATE: "dead-letter" };
       if (spec.endsWith("scheduledJobQuery")) return { listScheduledJobs: (all) => Object.values(all) };
       return require(spec);
@@ -163,7 +163,7 @@ function loadDurableScheduler({ env = {} } = {}) {
     setImmediate,
     require(spec) {
       if (spec.startsWith("node:")) return require(spec);
-      if (spec.endsWith("utils/logger")) return { info() {}, warn() {}, error() {}, debug() {} };
+      if (spec.replaceAll("\\", "/").endsWith("utils/logger")) return { info() {}, warn() {}, error() {}, debug() {} };
       if (spec.endsWith("orderedProcessClient")) {
         return { createOrderedProcessClient: () => { throw new Error("unexpected default client"); } };
       }

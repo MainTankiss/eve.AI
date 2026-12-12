@@ -46,8 +46,14 @@ function log(level, message) {
   try { require("../../utils/logger")[level](`[PlayerBots] ${message}`); } catch (_) { /* no logger */ }
 }
 
+// V8 can report native Windows paths rather than file URLs. Normalize only
+// path separators for ownership classification; never change the raw profile.
+function normalizeProfileUrl(url) {
+  return String(url || "").replace(/\\/g, "/");
+}
+
 function shortUrl(url) {
-  const text = String(url || "").replace(/^file:\/\//, "");
+  const text = normalizeProfileUrl(url).replace(/^file:\/\//, "");
   if (!text) return "(native)";
   const index = text.indexOf("/src/");
   return index >= 0 ? text.slice(index + 1) : path.basename(text);
@@ -93,7 +99,7 @@ function summarize(profile, top = TOP) {
     let owner = null;
     for (let depth = 0; cursor !== undefined && depth < 200; depth += 1) {
       const frame = (byNode.get(cursor) || {}).callFrame || {};
-      const url = String(frame.url || "");
+      const url = normalizeProfileUrl(frame.url);
       if (url.includes("/playerbots/")) { owner = frameKey(frame); break; }
       if (!fallback && url.includes("/src/")) fallback = frameKey(frame);
       cursor = parentOf.get(cursor);
@@ -224,7 +230,7 @@ function summarizeHeap(profile, top = TOP) {
     const { node, owner, fallback } = stack.pop();
     if (!node) continue;
     const frame = node.callFrame || {};
-    const url = String(frame.url || "");
+    const url = normalizeProfileUrl(frame.url);
     const nextOwner = owner || (url.includes("/playerbots/") ? frameKey(frame) : null);
     const nextFallback = url.includes("/src/") ? frameKey(frame) : fallback;
     const bytes = Math.max(0, Number(node.selfSize) || 0);

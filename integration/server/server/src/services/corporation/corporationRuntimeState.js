@@ -422,11 +422,14 @@ function buildDefaultWalletDivisions() {
 
 function buildDefaultMemberState(characterID, corporationRecord) {
   const characterState = getCharacterState();
-  const getCharacterRecord =
-    characterState && typeof characterState.getCharacterRecord === "function"
-      ? characterState.getCharacterRecord
-      : null;
-  const characterRecord = getCharacterRecord ? (getCharacterRecord(characterID) || {}) : {};
+  // R16-P26: only scalar fields are read below, so use the frozen shared
+  // normalized record instead of getCharacterRecord's private deep clone.
+  // normalizeMemberState runs this per member on every corp runtime load.
+  const characterRecord = characterState && typeof characterState.readSharedCharacterRecord === "function"
+    ? (characterState.readSharedCharacterRecord(characterID) || {})
+    : characterState && typeof characterState.getCharacterRecord === "function"
+      ? (characterState.getCharacterRecord(characterID) || {})
+      : {};
   const isCEO = Number(corporationRecord && corporationRecord.ceoID) === Number(characterID);
   const roleMask = isCEO ? FULL_ADMIN_ROLE_MASK : 0n;
   const grantableRoleMask = isCEO ? FULL_GRANTABLE_ROLE_MASK : 0n;
@@ -1571,9 +1574,11 @@ function createCorporationWithRuntime(characterID, options = {}) {
   }
   const characterState = getCharacterState();
   const characterRecord =
-    characterState && typeof characterState.getCharacterRecord === "function"
-      ? characterState.getCharacterRecord(characterID) || {}
-      : {};
+    characterState && typeof characterState.readSharedCharacterRecord === "function"
+      ? characterState.readSharedCharacterRecord(characterID) || {}
+      : characterState && typeof characterState.getCharacterRecord === "function"
+        ? characterState.getCharacterRecord(characterID) || {}
+        : {};
   const stationID = normalizePositiveInteger(
     options.stationID,
     result.data.corporationRecord && result.data.corporationRecord.stationID,

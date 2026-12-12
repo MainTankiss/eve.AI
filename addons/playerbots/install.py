@@ -12,6 +12,7 @@ import shutil
 import subprocess
 import sys
 from datetime import datetime, timezone
+from functools import lru_cache
 from pathlib import Path
 
 
@@ -435,9 +436,16 @@ def check_native_target(target: Path, evejs_version: str) -> None:
         raise RuntimeError(f"This Playerbots release needs EveJS {evejs_version}; {target} is EveJS {actual}.")
 
 
+@lru_cache(maxsize=1)
+def node_executable() -> str:
+    # Resolve through PATH (shutil.which also finds .cmd/.bat shims on Windows,
+    # which CreateProcess cannot locate from the bare name "node").
+    return shutil.which("node") or "node"
+
+
 def node_major() -> int:
     try:
-        output = subprocess.run(["node", "--version"], check=True, text=True, stdout=subprocess.PIPE).stdout
+        output = subprocess.run([node_executable(), "--version"], check=True, text=True, stdout=subprocess.PIPE).stdout
     except FileNotFoundError as error:
         raise RuntimeError("Node.js was not found. Install Node.js 26 or later, the same one EveJS runs on.") from error
     return int(output.strip().lstrip("v").split(".")[0])
@@ -460,7 +468,7 @@ def run_native_helper(package_dir: Path, target: Path, action: str) -> str:
         }
         request_path.write_text(json.dumps(request), encoding="utf-8")
         completed = subprocess.run(
-            ["node", str(package_dir / "helper.cjs"), "--request", str(request_path), "--result", str(result_path)],
+            [node_executable(), str(package_dir / "helper.cjs"), "--request", str(request_path), "--result", str(result_path)],
             cwd=package_dir, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
         )
         if not result_path.is_file():
@@ -662,7 +670,7 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         return docker_main(arguments, target, manifest)
     except FileNotFoundError as error:
-        if getattr(error, "filename", None) == "docker":
+        if Path(str(getattr(error, "filename", None) or "")).name.lower().startswith("docker"):
             print("Installation stopped: Docker was not found. Install Docker with the Compose plugin.", file=sys.stderr)
         else:
             print(f"Installation stopped: {error}", file=sys.stderr)

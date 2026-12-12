@@ -619,6 +619,7 @@ function stripCatalogSpecialPrefixes(rawName) {
 
 function hasMarketSellOffer(eco, typeID) {
   try {
+    if (typeof eco.hasSellOffer === "function") return eco.hasSellOffer(positive(typeID));
     const offers = eco.listSellOffers(positive(typeID));
     return Array.isArray(offers) && offers.some((offer) => Number(offer && offer.quantity) > 0);
   } catch (_) {

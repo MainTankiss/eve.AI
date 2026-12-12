@@ -8,6 +8,7 @@
 // of a trader's hauler line.
 
 const { createTableRepository } = require("../../gameStore/tableRepository");
+const { cloneValue } = require("../../common/clone"); // R16-P29: walk clone, identical JSON semantics to the round trips it replaces below
 const log = require("../../utils/logger");
 
 const TABLE = "playerBots";
@@ -34,7 +35,7 @@ function readState() {
   repo.ensureTable(TABLE);
   const result = repo.read(TABLE, PROVISIONING_PATH);
   const data = result.success && result.data && typeof result.data === "object" ? result.data : {};
-  return { bots: {}, ...JSON.parse(JSON.stringify(data)) };
+  return { bots: {}, ...cloneValue(data) };
 }
 
 // One pilot's record: copy that record, not every pilot's.
@@ -43,7 +44,7 @@ function getProvisioningRecord(characterID) {
   const result = repo.read(TABLE, PROVISIONING_PATH);
   const bots = result.success && result.data && typeof result.data === "object" ? result.data.bots : null;
   const record = bots && typeof bots === "object" ? bots[String(Math.trunc(Number(characterID) || 0))] : null;
-  return record ? JSON.parse(JSON.stringify(record)) : null;
+  return record ? cloneValue(record) : null;
 }
 
 // Skill typeIDs by name (static SDE values).

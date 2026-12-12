@@ -1,6 +1,7 @@
 "use strict";
 
 const { createTableRepository } = require("../../gameStore/tableRepository");
+const { cloneValue } = require("../../common/clone"); // R16-P29: walk clone, identical JSON semantics to the round trip it replaces below
 const { getCharacterWallet } = require("../account/walletState");
 const planetCostCalculator = require("../planet/planetCostCalculator");
 const planetRuntime = require("../planet/planetRuntimeStore");
@@ -28,7 +29,7 @@ function readObject(path) {
   const data = result.success && result.data && typeof result.data === "object"
     ? result.data
     : {};
-  return path === SCHEDULE_PATH ? data : JSON.parse(JSON.stringify(data));
+  return path === SCHEDULE_PATH ? data : cloneValue(data);
 }
 
 async function flushPlanetaryTableDurable(errorCode) {

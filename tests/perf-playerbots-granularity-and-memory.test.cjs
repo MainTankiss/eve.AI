@@ -47,6 +47,9 @@ function compileBotModule(name, mocks = {}) {
     JSON,
     require(spec) {
       if (Object.prototype.hasOwnProperty.call(mocks, spec)) return mocks[spec];
+      // R16-P29: stock core walk clone for bot modules that use it (the
+      // overlay now carries common/clone.js; VM mocks stay self-contained).
+      if (spec === "../../common/clone") return { cloneValue: (value) => (value === undefined || value === null ? value : JSON.parse(JSON.stringify(value))) };
       if (spec.startsWith("node:") || spec === "path" || spec === "fs" || spec === "crypto") return require(spec);
       if (spec.startsWith("./")) return require(path.join(botsDir, spec));
       throw new Error(`Unexpected require(${spec}) in ${name}`);
@@ -299,6 +302,8 @@ test("playerBotIndustryCycleRuntime.peekCycle returns full uncloned cycle fields
 
   const cycles = compileBotModule("playerBotIndustryCycleRuntime.js", {
     "../../gameStore/tableRepository": { createTableRepository: () => repo },
+    // R16-P28: faithful walk-clone stub (stock common/clone is not in the overlay).
+    "../../common/clone": { cloneValue: (value) => (value === undefined || value === null ? value : JSON.parse(JSON.stringify(value))) },
     "../character/characterState": {
       peekCharacterRecord: () => {
         peekCharCalls += 1;

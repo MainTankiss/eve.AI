@@ -187,7 +187,9 @@ test("the director upgrades a trader's hauler, then sends it on trade runs, and 
       return { planTradeRun: () => plan };
     },
   };
-  vm.runInNewContext(`${extractFunction(source, "chooseTradeAssignment")}\nthis.choose = chooseTradeAssignment;`, context);
+  const orig = context.require;
+  context.require = id => id === './playerBotEconomyRuntime' ? {} : orig(id);
+  vm.runInNewContext(`${['getDirectorUpgradeMinBalance','planDirectorUpgradeStation','planDirectorUpgradeAssignment','chooseTradeAssignment'].map(n=>extractFunction(source,n)).join('\n')}\nthis.choose = chooseTradeAssignment;`, context);
   const operations = (fields) => ({ nextShipUpgrade: () => null, getOperation: () => null, hasRoleShipFit: () => true, findUpgradeMarketStation: () => 60003760, ...fields });
   const bot = { characterID: 7, specialty: "trade" };
   const upgrade = plain(context.choose(bot, {}, 3e9, operations({ nextShipUpgrade: () => ({ minBalance: 2_500_000_000 }) })));

@@ -575,9 +575,11 @@ async function handleNavigationJob(job = {}) {
     if (!currentTask || currentTask.status !== "queued") {
       return { processed: false, reason: "task-not-queued" };
     }
-    const owner = getPlayerBotRuntime().listBots().find((bot) =>
-      Number(bot.characterID) === Number(queuedTask.resourceOwnerCharacterID),
-    );
+    const runtime = getPlayerBotRuntime();
+    const owner = typeof runtime.getBotByCharacterID === "function"
+      ? runtime.getBotByCharacterID(queuedTask.resourceOwnerCharacterID)
+      : runtime.listBots().find((bot) =>
+        Number(bot.characterID) === Number(queuedTask.resourceOwnerCharacterID));
     if (owner && owner.status !== "paused" && owner.autonomyPaused !== true) {
       const retryDueAtMs = Number(queuedTask.nextAttemptAtMs) > Date.now()
         ? Math.min(Date.now() + NAVIGATION_RETRY_DELAY_MS, Number(queuedTask.nextAttemptAtMs))
@@ -2092,6 +2094,31 @@ function formatAutonomyStatus(options = {}) {
   return header.join("\n");
 }
 
+// R14-E: the stall captures showed the CJS loader, the node:path family and
+// hooked-require frames firing mid-tick the first time these modules resolved
+// lazily (~250 ms across the PostR13 window: getBotOwnerIDs -> playerBotRuntime,
+// the lazy itemTypeRegistry refs, fittingRuntime, shipService(+Access), the
+// market reader, and the director batch's fightBack/brainBridge/director
+// requires). Warming them at scheduler-bind time — boot, before any gameplay
+// stall can catch a first require — pays the resolution cost once. Each is
+// optional in some addon modes, so a failure never blocks the bind.
+const WARM_REQUIRES = [
+  "./playerBotRuntime",
+  "./playerBotFightBackRuntime",
+  "./playerBotBrainBridge",
+  "./playerBotDirectorRuntime",
+  "./playerBotMarketDatabase",
+  "../inventory/itemTypeRegistry",
+  "../ship/shipService",
+  "../ship/shipServiceAccess",
+  "../../_secondary/fitting/fittingRuntime",
+];
+function warmPlayerBotRequires() {
+  for (const request of WARM_REQUIRES) {
+    try { require(request); } catch (_) { /* optional in some modes */ }
+  }
+}
+
 module.exports = {
   schedulerStats,
   stepLatenessMs: () => stepLatenessMs,
@@ -2136,6 +2163,7 @@ module.exports = {
     }
     durableScheduler = scheduler;
     startNavigationRepair();
+    warmPlayerBotRequires();
   },
   getBoundDurableScheduler() {
     return durableScheduler;

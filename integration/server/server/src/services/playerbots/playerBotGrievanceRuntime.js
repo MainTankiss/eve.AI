@@ -1,4 +1,5 @@
 "use strict";
+const { cloneValue } = require("../../common/clone"); // R16-P29: walk clone, identical JSON semantics to the round trips it replaces below
 
 // Grievances: how bot corporations answer violence, like player corps do.
 // Every attack on a bot by another corporation's pilot (bot or person) is an
@@ -100,7 +101,7 @@ function load(now = Date.now()) {
   if (state) return state;
   try {
     const data = deps.store().read();
-    state = { pairs: {}, lastWarAttemptAtMs: 0, ...JSON.parse(JSON.stringify(data)) };
+    state = { pairs: {}, lastWarAttemptAtMs: 0, ...cloneValue(data) };
   } catch {
     state = { pairs: {}, lastWarAttemptAtMs: 0 };
   }

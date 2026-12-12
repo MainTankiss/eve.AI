@@ -15,8 +15,21 @@ const repo = path.join(__dirname, "..");
 
 function tool(bin, name, body) {
   fs.mkdirSync(bin, { recursive: true });
+  const source = `#!/usr/bin/env python3\n${body}`;
+  if (process.platform === "win32") {
+    // Windows CreateProcess cannot execute an extensionless script (the bare
+    // name resolves to *.exe only), so the fake is a .cmd shim over a .py file.
+    // The installer resolves "docker"/"node" with shutil.which(), which finds it.
+    const py = spawnSync("python3", ["-c", "import sys; print(sys.executable)"], { encoding: "utf8" }).stdout.trim();
+    assert.ok(py, "python3 must be resolvable to build the fake tool shim");
+    const eol = String.fromCharCode(13, 10);
+    const shim = ["@echo off", `"${py}" "%~dp0${name}.py" %*`].join(eol) + eol;
+    fs.writeFileSync(path.join(bin, `${name}.py`), source);
+    fs.writeFileSync(path.join(bin, `${name}.cmd`), shim);
+    return;
+  }
   const file = path.join(bin, name);
-  fs.writeFileSync(file, `#!/usr/bin/env python3\n${body}`);
+  fs.writeFileSync(file, source);
   fs.chmodSync(file, 0o755);
 }
 
@@ -55,10 +68,29 @@ status = "active" if request["action"] == "install" else "stock"
 json.dump({"schema": 1, "version": version, "status": status}, open(state, "w"))
 json.dump({"success": True, "message": request["action"] + " ok " + version}, open(args[args.index("--result") + 1], "w"))
 `);
-  const env = { ...process.env, PATH: `${bin}${path.delimiter}${process.env.PATH}` };
+  // Stand-in for the EveJS performance add-on installed with Playerbots:
+  // the real one lives in a sibling checkout (EVEJS_PERFORMANCE_DIR), which
+  // this fixture must not depend on.
+  const perf = path.join(root, "evejs-performance");
+  fs.mkdirSync(path.join(perf, "patches"), { recursive: true });
+  fs.writeFileSync(path.join(perf, "install.py"), `import json
+from pathlib import Path
+def patches():
+    return []
+def read_state(target):
+    return {}
+def install(target, share):
+    target = Path(target)
+    env = target / ".env"
+    lines = [line for line in (env.read_text().splitlines() if env.is_file() else []) if not line.startswith("EVEJS_PERF_MACHINE_SHARE=")]
+    lines.append(f"EVEJS_PERF_MACHINE_SHARE={share}")
+    env.write_text("\\n".join(lines) + "\\n")
+    (target / ".evejs-performance-state.json").write_text(json.dumps({"share": share}))
+`);
+  const env = { ...process.env, PATH: `${bin}${path.delimiter}${process.env.PATH}`, EVEJS_PERFORMANCE_DIR: perf };
   const install = (args, input = "") => spawnSync("python3", [path.join(repo, "install.py"), ...args],
     { env, input, encoding: "utf8" });
-  return { root, evejs, log, install, calls: () => fs.existsSync(log) ? fs.readFileSync(log, "utf8").trim().split("\n") : [] };
+  return { root, evejs, log, install, calls: () => fs.existsSync(log) ? fs.readFileSync(log, "utf8").trim().split(/\r?\n/) : [] };
 }
 
 function fakePackage(root, version) {

@@ -31,7 +31,13 @@ function hasActiveCorporationWar(bot) {
 }
 
 function liveStructuresInSystem(systemID) {
-  return require("../structure/structureState").listStructures()
+  // R16-P28: read-only scalar pass — peek live rows instead of deep-cloning
+  // every structure in the universe on each contested-system check.
+  const structureState = require("../structure/structureState");
+  const rows = typeof structureState.peekStructuresForSystem === "function"
+    ? structureState.peekStructuresForSystem(systemID)
+    : structureState.listStructures();
+  return rows
     .filter((structure) => positiveID(structure && structure.solarSystemID) === positiveID(systemID))
     .filter((structure) => !structure.destroyedAt && !structure.unanchoring);
 }
@@ -91,7 +97,8 @@ function canDockAtOwnedStructure(bot, structure) {
 function operationalCorporationStructures(bot, context) {
   const state = require("../structure/structureState");
   const space = require("./playerBotSpaceRuntime");
-  return state.listStructures()
+  // R16-P28: read-only scalar pass; peek live rows (see Territory above).
+  return (typeof state.peekStructures === "function" ? state.peekStructures() : state.listStructures())
     .filter((structure) => positiveID(structure.ownerCorpID || structure.ownerID) === context.corporationID)
     .filter((structure) => structure.hasQuantumCore === true && !structure.destroyedAt && !structure.unanchoring)
     .filter((structure) => state.isDockingServiceOnline(structure))

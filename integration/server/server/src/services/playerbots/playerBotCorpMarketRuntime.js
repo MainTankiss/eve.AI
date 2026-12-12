@@ -196,11 +196,11 @@ function allianceMarketFor(bot) {
 }
 
 // Whether the home market has the whole package (typeID/quantity needs).
-function stocks(bot, needs) {
+function stocks(bot, needs, precomputedCandidates = null) {
   const stationID = stationFor(bot);
   if (!stationID || !Array.isArray(needs) || !needs.length) return 0;
   try {
-    const candidates = deps.economy().findSellStationsForPackage(needs) || [];
+    const candidates = precomputedCandidates || deps.economy().findSellStationsForPackage(needs) || [];
     return candidates.some((candidate) => positive(candidate.stationID) === stationID && candidate.complete) ? stationID : 0;
   } catch (_) { return 0; }
 }
@@ -263,7 +263,15 @@ function planFor(bot) {
 // What is left on the home market's shelves, per type.
 function onShelf(stationID, typeID) {
   try {
-    return (deps.economy().listSellOffers(typeID) || []).filter((offer) => positive(offer.stationID) === stationID)
+    // R14-A: the aggregate reads one row per side through the station-leading
+    // indexes; the full listSellOffers path materialized every universe-wide
+    // offer for the type (a multi-second stmt.all() on cold cache) just to
+    // sum this one station's rows.
+    const economy = deps.economy();
+    if (typeof economy.sumStationSellOffers === "function") {
+      return Number(economy.sumStationSellOffers(stationID, typeID)) || 0;
+    }
+    return (economy.listSellOffers(typeID) || []).filter((offer) => positive(offer.stationID) === stationID)
       .reduce((total, offer) => total + (Number(offer.quantity) || 0), 0);
   } catch (_) { return 0; }
 }

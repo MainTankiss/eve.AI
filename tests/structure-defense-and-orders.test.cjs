@@ -265,7 +265,11 @@ test("headquarters ship stock: targets, issue to a pilot, and Jump Freighter hau
   d.characters = () => ({ getCharacterRecord: (id) => ({ shipTypeID: ships[id] || 0 }) });
   const roster = [...members, { characterID: 50, corporationID: 98000100, specialty: "trade" }, { characterID: 51, corporationID: 98000100, specialty: "trade" }];
   d.bots = () => ({ listBots: () => roster });
-  d.economy = () => ({ JITA_BUY_STATION_ID: 60003760, REGIONAL_HUB_STATION_IDS: {}, listSellOffers: () => [{ stationID: 60003760, price: 1000, quantity: 1000 }] });
+  d.economy = () => ({ JITA_BUY_STATION_ID: 60003760, REGIONAL_HUB_STATION_IDS: {}, getStockPlanningCandidates: (needs, hubs) => [{
+    hubID: hubs[0], coverage: 1,
+    items: needs.map(({ typeID, quantity }) => ({ typeID, quantity: Math.min(quantity, 1000), referencePrice: 1000 })),
+    value: needs.reduce((sum, item) => sum + Math.min(item.quantity, 1000) * 1000, 0),
+  }] });
   d.space = () => ({ findStargateRoute: () => ({ success: true, systemIDs: [1, 2] }) });
   d.worldData = () => ({ getStationByID: () => ({ solarSystemID: 1 }), getStructureByID: () => null });
   d.corpWallet = () => ({ getCorporationWalletBalance: () => 1e10, adjustCorporationWalletDivisionBalance: () => ({ success: true }) });

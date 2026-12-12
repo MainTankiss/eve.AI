@@ -1198,6 +1198,24 @@ function createItemRowMutationPlan() {
       stagedRows.delete(IDEMPOTENT_GRANT_RECEIPTS_KEY);
     }
     const touchedKeys = new Set([...stagedRows.keys(), ...removedRows]);
+    // R16-P27: derive the exact index delta from the staged/removed rows when
+    // the caller omits one. touchedKeys is the complete mutation record of
+    // this plan (the ledger overlay key was deleted above; non-numeric ledger
+    // keys filter out), so omitting the delta no longer forces a full
+    // 31k-item index rebuild + full projection replace — e.g. receipt-prune
+    // commits are ledger-only and derive an empty delta. An explicit caller
+    // delta still wins. The periodic integrity self-check remains the net.
+    const numericDeltaID = (key) => {
+      const numericKey = Number(key);
+      return Number.isSafeInteger(numericKey) && numericKey > 0 ? numericKey : 0;
+    };
+    const derivedIndexDelta = {
+      upsertedIDs: [...stagedRows.keys()]
+        .filter((key) => !removedRows.has(key))
+        .map(numericDeltaID)
+        .filter((itemID) => itemID > 0),
+      removedIDs: [...removedRows].map(numericDeltaID).filter((itemID) => itemID > 0),
+    };
     const originals = new Map();
     for (const key of touchedKeys) {
       originals.set(key, {
@@ -1230,6 +1248,7 @@ function createItemRowMutationPlan() {
     try {
       committed = writeItems(baseItems, {
         ...writeOptions,
+        indexDelta: writeOptions.indexDelta || derivedIndexDelta,
         characterRecordInputChanges: { originals, unknownPreimage },
       });
     } catch (error) {
@@ -1321,7 +1340,13 @@ function completeSiteHazardDeathIdempotent(options = {}) {
     const plan = createItemRowMutationPlan();
     receipt.resultData = { settled: true };
     const attached = attachIdempotentInventoryReceipt(plan.items, receipt);
-    if (!plan.commit({ knownChangedPaths: [attached.path] })) return { success: false, errorMsg: "WRITE_ERROR" };
+    if (!plan.commit({
+      knownChangedPaths: [attached.path],
+      // R16-P26: only the receipts ledger row changed; no item row did, so
+      // declare the empty delta instead of forcing a full index rebuild and
+      // full projection replace on the next read.
+      indexDelta: { upsertedIDs: [], removedIDs: [] },
+    })) return { success: false, errorMsg: "WRITE_ERROR" };
     return { success: true, data: { settled: true } };
   });
 }
@@ -3081,13 +3106,21 @@ function getLocalItemIDHighWaterMark(charId, items, characterRecord = null) {
   }
 
   for (const rawItem of Object.values(items)) {
-    const item = normalizeInventoryItem(rawItem);
-    if (!item) {
+    // Light scan: normalizeInventoryItem returns null exactly when the raw
+    // record is not an object or its coerced itemID/typeID are not positive,
+    // and otherwise carries that same itemID — so the high-water mark needs
+    // only the two coercions, not a full buildInventoryItem per row (31k
+    // items on a cold index). R16-P24.
+    if (!rawItem || typeof rawItem !== "object") {
       continue;
     }
-
-    if (item.itemID > maxItemID) {
-      maxItemID = item.itemID;
+    const itemID = toNumber(rawItem.itemID ?? rawItem.shipID, 0);
+    const typeID = toNumber(rawItem.typeID ?? rawItem.shipTypeID, 0);
+    if (itemID <= 0 || typeID <= 0) {
+      continue;
+    }
+    if (itemID > maxItemID) {
+      maxItemID = itemID;
     }
   }
 
@@ -6726,7 +6759,11 @@ function grantItemToOwnerLocationIdempotent(
       if (matching.length) {
         receipt.resultData = { itemIDs: matching.map((item) => item.itemID), skippedExisting: true };
         const attached = attachIdempotentInventoryReceipt(items, receipt);
-        if (!writeItems(items, { knownChangedPaths: [attached.path] })) return { success: false, errorMsg: "WRITE_ERROR" };
+        if (!writeItems(items, {
+          knownChangedPaths: [attached.path],
+          // R16-P26: receipt-only write (existing items matched, nothing granted).
+          indexDelta: { upsertedIDs: [], removedIDs: [] },
+        })) return { success: false, errorMsg: "WRITE_ERROR" };
         flushIdempotentGrantReceiptBoundary(receiptKey);
         return { success: true, durable: true, receipt, data: { items: matching.map(cloneValue), quantity: 0, changes: [] } };
       }
