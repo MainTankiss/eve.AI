@@ -12,12 +12,17 @@ function defaultWorkerCount() {
   const parallel = typeof os.availableParallelism === "function"
     ? os.availableParallelism()
     : (Array.isArray(os.cpus()) ? os.cpus().length : 2);
-  // More cores, more compute threads (industry, trade and colony maths),
-  // leaving two for the game thread and the save worker; at most 6.
-  // EVEJS_PLAYERBOTS_COMPUTE_THREADS sets it.
+  // Look up how many threads the host offers and use 85% of them as the
+  // compute-worker baseline. The game thread, the save worker and the main
+  // process keep the remaining 15%, so off-loaded add-on work (colony spot
+  // search, industry candidate evaluation, trade hub precompute, ranking
+  // boards) never starves the server's own ticks. Workers spawn lazily --
+  // idle cost is zero until a workload is actually queued -- so a high
+  // ceiling only matters at high bot count, not at idle. 64 is an absolute
+  // ceiling to prevent worker explosion on very large hosts.
   const wanted = Math.trunc(Number(process.env.EVEJS_PLAYERBOTS_COMPUTE_THREADS) || 0);
-  if (wanted > 0) return Math.min(16, wanted);
-  return Math.min(6, Math.max(1, (Number(parallel) || 2) - 2));
+  if (wanted > 0) return Math.min(64, wanted);
+  return Math.max(1, Math.min(64, Math.floor((Number(parallel) || 2) * 0.85)));
 }
 
 function createComputePool(options = {}) {
