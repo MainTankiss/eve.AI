@@ -200,7 +200,7 @@
   },
   "playerCorpProfitSharePercent": {
     "label": "Player corporation bot profit share (%)",
-    "description": "Share of each bot\u2019s cumulative net profit paid to its player-led corporation. Set 0 to disable new contributions.",
+    "description": "Share of each bot's cumulative net profit paid to its player-led corporation. Set 0 to disable new contributions.",
     "group": "Corporation income",
     "type": "integer",
     "default": 75,
@@ -359,6 +359,186 @@
     "default": "",
     "maxLength": 256,
     "env": "BRAIN_URL"
+  },
+  "brainChatModel": {
+    "label": "Chat model",
+    "description": "Model for NPC conversations and player replies. Falls back to Decision model if empty.",
+    "group": "Brain model server",
+    "type": "string",
+    "default": "",
+    "maxLength": 96,
+    "env": "BRAIN_CHAT_MODEL"
+  },
+  "brainToolModel": {
+    "label": "Tool model",
+    "description": "Model for function calling and player instructions. Falls back to Decision model if empty.",
+    "group": "Brain model server",
+    "type": "string",
+    "default": "",
+    "maxLength": 96,
+    "env": "BRAIN_TOOL_MODEL"
+  },
+  "brainTacticalModel": {
+    "label": "Tactical model",
+    "description": "Model for combat and short-term decisions. Falls back to Decision model if empty.",
+    "group": "Brain model server",
+    "type": "string",
+    "default": "",
+    "maxLength": 96,
+    "env": "BRAIN_TACTICAL_MODEL"
+  },
+  "brainStrategicModel": {
+    "label": "Strategic model",
+    "description": "Model for corporation planning and long-term decisions. Falls back to Decision model if empty.",
+    "group": "Brain model server",
+    "type": "string",
+    "default": "",
+    "maxLength": 96,
+    "env": "BRAIN_STRATEGIC_MODEL"
+  },
+  "brainMemoryModel": {
+    "label": "Memory model",
+    "description": "Model for summaries, guides and memory maintenance. Falls back to Decision model if empty.",
+    "group": "Brain model server",
+    "type": "string",
+    "default": "",
+    "maxLength": 96,
+    "env": "BRAIN_MEMORY_MODEL"
+  },
+  "brainChatProvider": {
+    "label": "Chat model provider",
+    "description": "Provider for the chat model (ollama, openai, anthropic, nvidia, openrouter). Falls back to main provider if empty.",
+    "group": "Brain model server",
+    "type": "string",
+    "default": "",
+    "maxLength": 32,
+    "env": "BRAIN_CHAT_PROVIDER"
+  },
+  "brainToolProvider": {
+    "label": "Tool model provider",
+    "description": "Provider for the tool model. Falls back to main provider if empty.",
+    "group": "Brain model server",
+    "type": "string",
+    "default": "",
+    "maxLength": 32,
+    "env": "BRAIN_TOOL_PROVIDER"
+  },
+  "brainTacticalProvider": {
+    "label": "Tactical model provider",
+    "description": "Provider for the tactical model. Falls back to main provider if empty.",
+    "group": "Brain model server",
+    "type": "string",
+    "default": "",
+    "maxLength": 32,
+    "env": "BRAIN_TACTICAL_PROVIDER"
+  },
+  "brainStrategicProvider": {
+    "label": "Strategic model provider",
+    "description": "Provider for the strategic model. Falls back to main provider if empty.",
+    "group": "Brain model server",
+    "type": "string",
+    "default": "",
+    "maxLength": 32,
+    "env": "BRAIN_STRATEGIC_PROVIDER"
+  },
+  "brainMemoryProvider": {
+    "label": "Memory model provider",
+    "description": "Provider for the memory model. Falls back to main provider if empty.",
+    "group": "Brain model server",
+    "type": "string",
+    "default": "",
+    "maxLength": 32,
+    "env": "BRAIN_MEMORY_PROVIDER"
+  },
+  "brainChatUrl": {
+    "label": "Chat model API address",
+    "description": "Base address for the chat model. Leave empty to use main API address.",
+    "group": "Brain model server",
+    "type": "string",
+    "default": "",
+    "maxLength": 256,
+    "env": "BRAIN_CHAT_URL"
+  },
+  "brainToolUrl": {
+    "label": "Tool model API address",
+    "description": "Base address for the tool model. Leave empty to use main API address.",
+    "group": "Brain model server",
+    "type": "string",
+    "default": "",
+    "maxLength": 256,
+    "env": "BRAIN_TOOL_URL"
+  },
+  "brainTacticalUrl": {
+    "label": "Tactical model API address",
+    "description": "Base address for the tactical model. Leave empty to use main API address.",
+    "group": "Brain model server",
+    "type": "string",
+    "default": "",
+    "maxLength": 256,
+    "env": "BRAIN_TACTICAL_URL"
+  },
+  "brainStrategicUrl": {
+    "label": "Strategic model API address",
+    "description": "Base address for the strategic model. Leave empty to use main API address.",
+    "group": "Brain model server",
+    "type": "string",
+    "default": "",
+    "maxLength": 256,
+    "env": "BRAIN_STRATEGIC_URL"
+  },
+  "brainMemoryUrl": {
+    "label": "Memory model API address",
+    "description": "Base address for the memory model. Leave empty to use main API address.",
+    "group": "Brain model server",
+    "type": "string",
+    "default": "",
+    "maxLength": 256,
+    "env": "BRAIN_MEMORY_URL"
+  },
+  "brainChatApiKey": {
+    "label": "Chat model API key",
+    "description": "API key for the chat model. Leave empty to use main API key.",
+    "group": "Brain model server",
+    "type": "string",
+    "default": "",
+    "maxLength": 512,
+    "env": "BRAIN_CHAT_API_KEY"
+  },
+  "brainToolApiKey": {
+    "label": "Tool model API key",
+    "description": "API key for the tool model. Leave empty to use main API key.",
+    "group": "Brain model server",
+    "type": "string",
+    "default": "",
+    "maxLength": 512,
+    "env": "BRAIN_TOOL_API_KEY"
+  },
+  "brainTacticalApiKey": {
+    "label": "Tactical model API key",
+    "description": "API key for the tactical model. Leave empty to use main API key.",
+    "group": "Brain model server",
+    "type": "string",
+    "default": "",
+    "maxLength": 512,
+    "env": "BRAIN_TACTICAL_API_KEY"
+  },
+  "brainStrategicApiKey": {
+    "label": "Strategic model API key",
+    "description": "API key for the strategic model. Leave empty to use main API key.",
+    "group": "Brain model server",
+    "type": "string",
+    "default": "",
+    "maxLength": 512,
+    "env": "BRAIN_STRATEGIC_API_KEY"
+  },
+  "brainMemoryApiKey": {
+    "label": "Memory model API key",
+    "description": "API key for the memory model. Leave empty to use main API key.",
+    "group": "Brain model server",
+    "type": "string",
+    "default": "",
+    "maxLength": 512,
+    "env": "BRAIN_MEMORY_API_KEY"
   },
   "verboseTraceFiles": {
     "type": "boolean",

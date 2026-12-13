@@ -3,19 +3,32 @@
 // Where the brain's words come from. One function per provider, all with the
 // same shape, so the rest of the brain does not care which one is chosen on
 // the dashboard:
-//   ollama     a local or remote Ollama (or Open WebUI's Ollama proxy)
-//   openai     any OpenAI-compatible chat API (OpenAI, vLLM, LM Studio,
-//              llama.cpp server, OpenRouter...): {url}/chat/completions
-//   anthropic  the Claude API: {url}/v1/messages
+//   ollama       a local or remote Ollama (or Open WebUI's Ollama proxy)
+//   openai       any OpenAI-compatible chat API (OpenAI, vLLM, LM Studio,
+//                llama.cpp server, OpenRouter, NVIDIA NIM...): {url}/chat/completions
+//   anthropic    the Claude API: {url}/v1/messages
+//   nvidia       NVIDIA NIM (OpenAI-compatible): {url}/v1/chat/completions
+//   openrouter   OpenRouter (OpenAI-compatible): {url}/v1/chat/completions
 // The API key is sent only to the address it was saved with, and never
 // returned to the dashboard or written to logs.
 
 const DEFAULT_URLS = Object.freeze({
   openai: "https://api.openai.com/v1",
   anthropic: "https://api.anthropic.com",
+  nvidia: "https://integrate.api.nvidia.com/v1",
+  openrouter: "https://openrouter.ai/api/v1",
 });
-const PROVIDERS = Object.freeze(["ollama", "openai", "anthropic"]);
+const PROVIDERS = Object.freeze(["ollama", "openai", "anthropic", "nvidia", "openrouter"]);
 const ANTHROPIC_VERSION = "2023-06-01";
+
+// Provider metadata for dashboard display
+const PROVIDER_META = Object.freeze({
+  ollama: { label: "Ollama", supportsLocal: true, supportsRemote: true, defaultPort: 11434, openWebUIPort: 3000 },
+  openai: { label: "OpenAI-compatible", defaultUrl: "https://api.openai.com/v1", requiresKey: true, freeModels: false },
+  anthropic: { label: "Claude API", defaultUrl: "https://api.anthropic.com", requiresKey: true, freeModels: false },
+  nvidia: { label: "NVIDIA NIM", defaultUrl: "https://integrate.api.nvidia.com/v1", requiresKey: true, freeModels: true, description: "Free hosted models via NVIDIA build API" },
+  openrouter: { label: "OpenRouter", defaultUrl: "https://openrouter.ai/api/v1", requiresKey: true, freeModels: true, description: "Free models via OpenRouter (filter by :free)" },
+});
 
 class ProviderError extends Error {
   constructor(message, status = 0) {
@@ -37,6 +50,9 @@ function headersFor(target) {
   const key = String(target.apiKey || "").trim();
   if (target.provider === "anthropic") {
     return { "content-type": "application/json", "anthropic-version": ANTHROPIC_VERSION, ...(key ? { "x-api-key": key } : {}) };
+  }
+  if (target.provider === "openrouter") {
+    return { "content-type": "application/json", "authorization": `Bearer ${key}`, "HTTP-Referer": "https://evejs.com", "X-Title": "EVEJS Playerbots" };
   }
   return { "content-type": "application/json", ...(key ? { authorization: `Bearer ${key}` } : {}) };
 }
@@ -64,7 +80,16 @@ function thinkOff(model) {
   return String(process.env.BRAIN_THINK || "").trim() !== "1" && THINKING_MODELS.test(String(model || ""));
 }
 function withoutThinking(text) {
-  return String(text || "").replace(/<think>[\s\S]*?<\/think>/gi, "").replace(/^[\s\S]*?<\/think>/i, "").trim();
+  const t = String(text || "");
+  // Strip </think>...</think> and </think>... to end (Ollama format)
+  let out = t.replace(/```thinking[\s\S]*?```/gi, "").replace(/```thinking[\s\S]*$/gi, "");
+  // Strip ```thinking...``` and ```thinking... to end (test mock format)
+  out = out.replace(/```thinking[\s\S]*?```/gi, "").replace(/```thinking[\s\S]*$/gi, "");
+  // Strip anything up to and including closing tag (handles incomplete tags)
+  out = out.replace(/^[\s\S]*?```/i, "").replace(/^[\s\S]*?<\/think>/i, "");
+  // Strip bare think... o7 (think at start of string or after whitespace)
+  out = out.replace(/(^|\s)think[\s\.]*\s*/gi, "$1").trim();
+  return out;
 }
 // An Ollama request with think: false; an Ollama too old (or a model) that
 // refuses the field is asked again without it.
@@ -88,7 +113,7 @@ async function generate(target, options) {
   const temperature = Number.isFinite(Number(options.temperature)) ? Number(options.temperature) : 0.7;
   const system = String(options.system || "");
   const prompt = String(options.prompt || "");
-  if (provider === "openai") {
+  if (provider === "openai" || provider === "nvidia" || provider === "openrouter") {
     const result = await request(target, "/chat/completions", {
       model: options.model,
       messages: [...(system ? [{ role: "system", content: system }] : []), { role: "user", content: prompt }],
@@ -96,7 +121,7 @@ async function generate(target, options) {
       temperature,
     }, options.timeoutMs);
     const choice = result && Array.isArray(result.choices) ? result.choices[0] : null;
-    return withoutThinking(choice && choice.message && choice.message.content);
+    return choice && choice.message && choice.message.content ? String(choice.message.content) : "";
   }
   if (provider === "anthropic") {
     const result = await request(target, "/v1/messages", {
@@ -118,7 +143,7 @@ async function generate(target, options) {
     options: { num_predict: maxTokens, temperature },
     ...(options.keepAlive ? { keep_alive: options.keepAlive } : {}),
   }, options.timeoutMs);
-  return withoutThinking(result && result.response);
+  return withoutThinking(result && result.response ? String(result.response) : "");
 }
 
 // The models a server offers, with sizes where it says (Ollama only). With
@@ -139,6 +164,18 @@ async function listModels(target, timeoutMs = 8_000, options = {}) {
         } catch (_) { model.tools = null; }
       }));
     }
+    return models;
+  }
+  if (provider === "openrouter") {
+    // OpenRouter supports free model filtering via :free suffix
+    const listed = await request(target, "/models", undefined, timeoutMs, "GET");
+    const models = (listed.data || []).map((m) => ({ name: String(m.id || m.name || ""), size: 0, free: String(m.id || "").endsWith(":free") })).filter((m) => m.name);
+    return models;
+  }
+  if (provider === "nvidia") {
+    // NVIDIA NIM uses OpenAI-compatible /models endpoint
+    const listed = await request(target, "/models", undefined, timeoutMs, "GET");
+    const models = (listed.data || []).map((m) => ({ name: String(m.id || m.name || ""), size: 0, free: true })).filter((m) => m.name);
     return models;
   }
   const listed = await request(target, provider === "anthropic" ? "/v1/models" : "/models", undefined, timeoutMs, "GET");
@@ -175,7 +212,7 @@ async function chatWithTools(target, options) {
   }
   const messages = [...(system ? [{ role: "system", content: system }] : []), { role: "user", content: prompt }];
   const openaiTools = tools.map((tool) => ({ type: "function", function: { name: tool.name, description: tool.description, parameters: tool.parameters } }));
-  if (provider === "openai") {
+  if (provider === "openai" || provider === "nvidia" || provider === "openrouter") {
     const result = await request(target, "/chat/completions", {
       model: options.model, messages, max_tokens: maxTokens, temperature, ...(openaiTools.length ? { tools: openaiTools } : {}),
     }, options.timeoutMs);
@@ -193,7 +230,7 @@ async function chatWithTools(target, options) {
   }, options.timeoutMs);
   const message = (result && result.message) || {};
   return {
-    text: withoutThinking(message.content),
+    text: withoutThinking(message.content || ""),
     toolCalls: (message.tool_calls || []).map((call) => ({ name: String(call.function && call.function.name || ""), arguments: parseArgs(call.function && call.function.arguments) })),
   };
 }
@@ -209,4 +246,4 @@ function parseJSON(text) {
   try { return JSON.parse(value.slice(start, end + 1)); } catch (_) { return null; }
 }
 
-module.exports = { DEFAULT_URLS, PROVIDERS, ProviderError, baseUrl, chatWithTools, generate, headersFor, listModels, parseJSON, thinkOff, withoutThinking };
+module.exports = { DEFAULT_URLS, PROVIDERS, PROVIDER_META, ProviderError, baseUrl, chatWithTools, generate, headersFor, listModels, parseJSON, thinkOff, withoutThinking };

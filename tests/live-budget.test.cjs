@@ -53,12 +53,20 @@ test("scheduler: bot steps get a bigger share of each turn while no player is on
   assert.match(space, /setIdleHandlerEntryBudgetMs\(systems\.size \|\| !\(idleBudget > 0\) \? null : idleBudget\)/);
 });
 
-test("brain: one model for chat and decisions, the smaller until Test times them", () => {
+test("brain: multi-model task routing with per-role models (chat, tool, tactical, strategic, memory)", () => {
   const text = fs.readFileSync(path.join(__dirname, "../addons/playerbots/brain/index.js"), "utf8");
-  assert.match(text, /const chatModel = activeModel;/);
-  // Every completion (chat, decisions, guides) goes through complete(), which uses the one active model.
-  assert.match(text, /model: activeModel\(\), \.\.\.options/);
-  assert.match(text, /const text = await complete\(\{ system, prompt: promptText/);
-  assert.match(text, /pickActive\(present\.length > 1 \? "the smaller model" : "the only model", smallest\)/);
-  assert.match(text, /pickActive\("the fastest on Test connection", fastest\.model\)/);
+  assert.match(text, /const chatModel = \(\) => modelFor\("chatModel"\)/);
+  assert.match(text, /const toolModel = \(\) => modelFor\("toolModel"\)/);
+  assert.match(text, /const tacticalModel = \(\) => modelFor\("tacticalModel"\)/);
+  assert.match(text, /const strategicModel = \(\) => modelFor\("strategicModel"\)/);
+  assert.match(text, /const memoryModel = \(\) => modelFor\("memoryModel"\)/);
+  // Role-specific targets and completion
+  assert.match(text, /function targetFor\(role\)/);
+  assert.match(text, /function complete\(options, role = "model"\)/);
+  assert.match(text, /providers\.generate\(targetFor\(role\)/);
+  assert.match(text, /modelFor\("chatModel"\)/);
+  assert.match(text, /modelFor\("toolModel"\)/);
+  assert.match(text, /modelFor\("tacticalModel"\)/);
+  assert.match(text, /modelFor\("strategicModel"\)/);
+  assert.match(text, /modelFor\("memoryModel"\)/);
 });

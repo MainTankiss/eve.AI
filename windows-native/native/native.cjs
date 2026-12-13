@@ -22,6 +22,12 @@ const dashboardFields = [
   "addonConcurrency", "addonCycleIntervalMs", "addonBotDelayMs",
 ];
 
+// Multi-model role settings (R18)
+const BRAIN_MODEL_ROLES = ["brainModel", "brainChatModel", "brainToolModel", "brainTacticalModel", "brainStrategicModel", "brainMemoryModel"];
+const BRAIN_PROVIDER_ROLES = ["brainProvider", "brainChatProvider", "brainToolProvider", "brainTacticalProvider", "brainStrategicProvider", "brainMemoryProvider"];
+const BRAIN_URL_ROLES = ["brainApiUrl", "brainChatUrl", "brainToolUrl", "brainTacticalUrl", "brainStrategicUrl", "brainMemoryUrl"];
+const BRAIN_KEY_ROLES = ["brainApiKey", "brainChatApiKey", "brainToolApiKey", "brainTacticalApiKey", "brainStrategicApiKey", "brainMemoryApiKey"];
+
 let options;
 let brainChild = null;
 
@@ -66,6 +72,7 @@ function readOptions(installRoot) {
 // mode against that address); an OpenAI-compatible or Claude API is
 // addressed by BRAIN_API_URL. The two are not interchangeable, so the
 // launcher's "API address" goes to the one the chosen provider reads.
+// Multi-model role settings (R18): separate models for different roles.
 function brainPlan(effective, installRoot = root) {
   const provider = String(effective.brainProvider || "ollama").trim().toLowerCase();
   const apiUrl = String(effective.brainApiUrl || "").trim().replace(/\/+$/, "");
@@ -94,6 +101,35 @@ function brainPlan(effective, installRoot = root) {
     concurrency: Number(effective.brainConcurrency) || DEFAULT_BRAIN_CONCURRENCY,
     decisionTimeoutMs: DEFAULT_BRAIN_DECISION_TIMEOUT_MS,
   };
+  // Add multi-model role settings
+  for (const role of BRAIN_MODEL_ROLES) {
+    const value = String(effective[role] || "").trim();
+    if (value) {
+      env[role.toUpperCase()] = value;
+      settings[role] = value;
+    }
+  }
+  for (const role of BRAIN_PROVIDER_ROLES) {
+    const value = String(effective[role] || "").trim().toLowerCase();
+    if (value) {
+      env[role.toUpperCase()] = value;
+      settings[role] = value;
+    }
+  }
+  for (const role of BRAIN_URL_ROLES) {
+    const value = String(effective[role] || "").trim().replace(/\/+$/, "");
+    if (value) {
+      env[role.toUpperCase()] = value;
+      settings[role] = value;
+    }
+  }
+  for (const role of BRAIN_KEY_ROLES) {
+    const value = String(effective[role] || "").trim();
+    if (value) {
+      env[role.toUpperCase()] = value;
+      settings[role] = value;
+    }
+  }
   if (provider === "ollama") {
     const remoteUrl = apiUrl || NATIVE_OLLAMA_URL;
     env.BRAIN_OLLAMA_URL = remoteUrl;

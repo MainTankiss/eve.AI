@@ -19,7 +19,7 @@ function statusText(data) {
   if (!data.modelReady) return ["Starting", `Waiting for ${data.model} on ${providerLabel(data)} (${data.ollama})${data.lastError ? `: ${data.lastError}` : ""}.`];
   if (data.paused) return ["Paused", data.pausedBy === "dashboard" ? "Paused here. Bots use their built-in lines." : `Paused because ${data.pausedBy || "another model"} is loaded on the GPU. Bots use their built-in lines.`];
   if (Number(data.failed) > 0 && !Number(data.served) && !Number(data.decided)) return ["Not answering", `Connected, but none of its ${data.failed} requests came back in time. Bots use their built-in lines; see the reason below.`];
-  return ["Online", `${data.model} writes chat and makes decisions${data.activeReason ? ` (${data.activeReason})` : ""}. One model at a time, so the GPU never swaps.`];
+  return ["Online", `${data.model} writes chat and makes decisions${data.activeReason ? ` (${data.activeReason})` : ""}. Multiple models for different roles (chat, tools, tactical, strategic, memory).`];
 }
 
 function linesTable(rows) {
@@ -55,7 +55,7 @@ function guidesTable(rows) {
 let serverSettings = null;
 let testedModels = [];
 
-const PROVIDER_LABELS = { ollama: "Ollama", openai: "an OpenAI-compatible API", anthropic: "the Claude API" };
+const PROVIDER_LABELS = { ollama: "Ollama", openai: "an OpenAI-compatible API", anthropic: "the Claude API", nvidia: "NVIDIA NIM", openrouter: "OpenRouter" };
 function providerLabel(cfg) {
   const provider = (cfg && cfg.provider) || "ollama";
   if (provider !== "ollama") return PROVIDER_LABELS[provider] || provider;
@@ -84,11 +84,14 @@ function settingsPanel(cfg) {
   const remote = cfg.mode === "remote";
   const provider = cfg.provider || "ollama";
   const urls = cfg.defaultUrls || {};
+  const providerMeta = cfg.providerMeta || {};
   const body = `<form id="brain-server" class="panel-body" autocomplete="off">
     <div class="form-grid">
       <label class="check"><input type="radio" name="provider" value="ollama"${provider === "ollama" ? " checked" : ""}> <span><strong>Ollama</strong><br><small>A local Ollama container or one on another machine.</small></span></label>
       <label class="check"><input type="radio" name="provider" value="openai"${provider === "openai" ? " checked" : ""}> <span><strong>OpenAI-compatible API</strong><br><small>OpenAI, or any server that speaks its chat API (vLLM, LM Studio, llama.cpp, OpenRouter…).</small></span></label>
       <label class="check"><input type="radio" name="provider" value="anthropic"${provider === "anthropic" ? " checked" : ""}> <span><strong>Claude API</strong><br><small>Anthropic's API. Its fastest model keeps chat in time.</small></span></label>
+      <label class="check"><input type="radio" name="provider" value="nvidia"${provider === "nvidia" ? " checked" : ""}> <span><strong>NVIDIA NIM</strong><br><small>Free hosted models via NVIDIA build API.</small></span></label>
+      <label class="check"><input type="radio" name="provider" value="openrouter"${provider === "openrouter" ? " checked" : ""}> <span><strong>OpenRouter</strong><br><small>Free models via OpenRouter (filter by :free).</small></span></label>
     </div>
     <div class="form-grid mt-14" id="brain-ollama"${provider === "ollama" ? "" : " hidden"}>
       <label class="check"><input type="radio" name="mode" value="local"${remote ? "" : " checked"}> <span><strong>Local Ollama container</strong><br><small>Runs in this compose project. Add <code>COMPOSE_PROFILES=local-brain</code> (CPU) or <code>local-brain-gpu</code> (NVIDIA GPU) to <code>.env</code> and rebuild once. Missing models are pulled into its volume.</small></span></label>
@@ -98,14 +101,18 @@ function settingsPanel(cfg) {
       <label>Address<input class="field" name="remoteUrl" type="url" placeholder="http://ollama-host.example:11434" value="${esc(cfg.remoteUrl || "")}"><small>Kept in the brain's own volume, not in the add-on.</small></label>
     </div>
     <div class="form-grid mt-14" id="brain-api"${provider === "ollama" ? " hidden" : ""}>
-      <label>API address<input class="field" name="apiUrl" type="url" placeholder="${esc(provider === "anthropic" ? urls.anthropic || "https://api.anthropic.com" : urls.openai || "https://api.openai.com/v1")}" value="${esc(cfg.apiUrl || "")}"><small>Leave empty for the provider's own address. Kept in the brain's own volume.</small></label>
+      <label>API address<input class="field" name="apiUrl" type="url" placeholder="${esc(provider === "anthropic" ? urls.anthropic || "https://api.anthropic.com" : provider === "nvidia" ? urls.nvidia || "https://integrate.api.nvidia.com/v1" : provider === "openrouter" ? urls.openrouter || "https://openrouter.ai/api/v1" : urls.openai || "https://api.openai.com/v1")}" value="${esc(cfg.apiUrl || "")}"><small>Leave empty for the provider's own address. Kept in the brain's own volume.</small></label>
     </div>
     <div class="form-grid mt-14" id="brain-key"${provider !== "ollama" || remote ? "" : " hidden"}>
       <label>API key<input class="field" name="apiKey" type="password" placeholder="${cfg.apiKey ? "saved (leave as is to keep it)" : provider === "ollama" ? "only for Open WebUI" : "required"}" value="${esc(cfg.apiKey || "")}"><small>Never shown again once saved, and never part of the add-on.</small></label>
     </div>
     <div class="form-grid mt-14">
       <label>Decision model<input class="field" name="model" list="brain-models" value="${esc(cfg.model || "")}"><small>Job picks, corp strategy, personalities, corporation guides. Pick from Test connection or type a name.</small></label>
-      <label>Chat model<input class="field" name="chatModel" list="brain-models" placeholder="Same as decisions" value="${esc(cfg.chatModel || "")}"><small>Only one model runs: the faster of the two (the smaller until Test connection times them).</small></label>
+      <label>Chat model<input class="field" name="chatModel" list="brain-models" placeholder="Same as decisions" value="${esc(cfg.chatModel || "")}"><small>Chat lines and player replies.</small></label>
+      <label>Tool model<input class="field" name="toolModel" list="brain-models" placeholder="Same as decisions" value="${esc(cfg.toolModel || "")}"><small>Function calling and player instructions.</small></label>
+      <label>Tactical model<input class="field" name="tacticalModel" list="brain-models" placeholder="Same as decisions" value="${esc(cfg.tacticalModel || "")}"><small>Combat and short-term decisions.</small></label>
+      <label>Strategic model<input class="field" name="strategicModel" list="brain-models" placeholder="Same as decisions" value="${esc(cfg.strategicModel || "")}"><small>Corporation planning and long-term decisions.</small></label>
+      <label>Memory model<input class="field" name="memoryModel" list="brain-models" placeholder="Same as decisions" value="${esc(cfg.memoryModel || "")}"><small>Summaries, guides and memory maintenance.</small></label>
       <datalist id="brain-models">${modelOptions("")}</datalist>
       <label>Use this model<select class="field" name="pinnedModel" id="brain-pinned"><option value="">Fastest (automatic)</option>${modelOptions(cfg.pinnedModel || "")}</select><small>Pick a model by hand to override "fastest first"; it stays until you set this back to automatic. Only models that can use the bots' game tools are listed (Test connection fills the list).</small></label>
       <label>Line timeout (ms)<input class="field" name="lineTimeoutMs" type="number" min="1000" max="120000" step="500" value="${esc(cfg.lineTimeoutMs)}"><small>A line later than this falls back to a built-in one.</small></label>
@@ -194,6 +201,11 @@ function failureNotice(data) {
   if (speeds.length > 1) {
     parts.push(`${esc(data.model)} does all the work (${speeds.map(([model, ms]) => `${esc(model)} ${ms === null ? "not timed" : `${(ms / 1000).toFixed(1)} s`}`).join(", ")}). Test connection times both and keeps the faster.`);
   }
+  // Show multi-model roles
+  const roles = ["chatModel", "toolModel", "tacticalModel", "strategicModel", "memoryModel"];
+  const roleLabels = { chatModel: "Chat", toolModel: "Tool", tacticalModel: "Tactical", strategicModel: "Strategic", memoryModel: "Memory" };
+  const roleSpeeds = roles.filter((r) => data[r]).map((r) => `${roleLabels[r]}: ${data[r]}`).join(", ");
+  if (roleSpeeds) parts.push(`Multi-model: ${roleSpeeds}.`);
   return parts.length ? notice(parts.join(" "), !last ? "info" : data.served ? "" : "error") : "";
 }
 
@@ -213,9 +225,16 @@ export async function render(ctx) {
   const kind = label === "Online" ? "good" : label === "Paused" || label === "Starting" ? "warn" : label === "Not configured" ? "idle" : "bad";
   const cfg = serverSettings && serverSettings.configured !== false && serverSettings.reachable !== false ? serverSettings : null;
   const where = cfg ? ((cfg.provider || "ollama") !== "ollama" ? `${PROVIDER_LABELS[cfg.provider] || cfg.provider} (${cfg.url || "not set"})` : cfg.mode === "remote" ? `a remote Ollama (${cfg.url || "not set"})` : "the local Ollama container") : "a model server";
+  const roleModels = cfg ? {
+    chat: cfg.chatModel || cfg.model,
+    tool: cfg.toolModel || cfg.model,
+    tactical: cfg.tacticalModel || cfg.model,
+    strategic: cfg.strategicModel || cfg.model,
+    memory: cfg.memoryModel || cfg.model,
+  } : null;
   const how = panel("info", "How it works", "Bots always talk and act on their own; the brain makes them sound like people.", `<div class="panel-body"><div class="steps">
       <div class="step"><h3><span class="num">1</span>The game notices</h3><p>A bot is attacked, a player talks in local or names a bot, a ship dies, a player comes near.</p><small>Sent as small events about once a second; the game never waits for the brain.</small></div>
-      <div class="step"><h3><span class="num">2</span>The brain writes</h3><p>It asks ${esc(where)} for one line in that bot's voice, using its personality and what it remembers about the player.</p><small>${cfg ? `One model for chat and decisions: the faster of ${esc(cfg.model)}${cfg.chatModel && cfg.chatModel !== cfg.model ? ` and ${esc(cfg.chatModel)}` : ""} · a line may take up to ${num(Math.round((cfg.lineTimeoutMs || 8000) / 1000))} s.` : "Pick the model server below."}</small></div>
+      <div class="step"><h3><span class="num">2</span>The brain writes</h3><p>It asks ${esc(where)} for one line in that bot's voice, using its personality and what it remembers about the player.</p><small>${cfg ? `Multiple models for different roles: ${Object.entries(roleModels).map(([role, model]) => `${role}: ${esc(model)}`).join(", ")} · a line may take up to ${num(Math.round((cfg.lineTimeoutMs || 8000) / 1000))} s.` : "Pick the model server below."}</small></div>
       <div class="step"><h3><span class="num">3</span>Bots speak and act</h3><p>The line is said in local, corp chat or a private chat. Bots near players also get work suggestions and corp priorities.</p><small>Too slow, paused or off: the bot uses its own built-in line instead. Slurs are always filtered.</small></div>
     </div></div>`);
   $("view").innerHTML = `${pageHead("brain", "Brain", "The language model that writes bot chat, suggests work for bots near players, and keeps their memories.", `<span class="head-actions">${action}${devToggle(prefs().developer)}</span>`)}

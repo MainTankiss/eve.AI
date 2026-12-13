@@ -70,6 +70,31 @@ function defaults() {
     // Decisions (jobs, corp strategy, personas) and chat can use different models.
     model: process.env.BRAIN_MODEL || "qwen2.5:14b",
     chatModel: process.env.BRAIN_CHAT_MODEL || "",
+    // Multi-model task routing (R18): separate models for different roles
+    // Each role can have its own provider, endpoint, and model.
+    // Falls back to `model` if not specified.
+    toolModel: process.env.BRAIN_TOOL_MODEL || "",
+    tacticalModel: process.env.BRAIN_TACTICAL_MODEL || "",
+    strategicModel: process.env.BRAIN_STRATEGIC_MODEL || "",
+    memoryModel: process.env.BRAIN_MEMORY_MODEL || "",
+    // Per-role provider overrides (optional)
+    chatProvider: process.env.BRAIN_CHAT_PROVIDER || "",
+    toolProvider: process.env.BRAIN_TOOL_PROVIDER || "",
+    tacticalProvider: process.env.BRAIN_TACTICAL_PROVIDER || "",
+    strategicProvider: process.env.BRAIN_STRATEGIC_PROVIDER || "",
+    memoryProvider: process.env.BRAIN_MEMORY_PROVIDER || "",
+    // Per-role URL overrides (optional)
+    chatUrl: process.env.BRAIN_CHAT_URL || "",
+    toolUrl: process.env.BRAIN_TOOL_URL || "",
+    tacticalUrl: process.env.BRAIN_TACTICAL_URL || "",
+    strategicUrl: process.env.BRAIN_STRATEGIC_URL || "",
+    memoryUrl: process.env.BRAIN_MEMORY_URL || "",
+    // Per-role API key overrides (optional)
+    chatApiKey: process.env.BRAIN_CHAT_API_KEY || "",
+    toolApiKey: process.env.BRAIN_TOOL_API_KEY || "",
+    tacticalApiKey: process.env.BRAIN_TACTICAL_API_KEY || "",
+    strategicApiKey: process.env.BRAIN_STRATEGIC_API_KEY || "",
+    memoryApiKey: process.env.BRAIN_MEMORY_API_KEY || "",
     // A 27B chat model may need loading back in after decisions ran on
     // another model, so a line may take several seconds.
     lineTimeoutMs: Number(process.env.BRAIN_LINE_TIMEOUT_MS) || 8_000,
@@ -97,6 +122,10 @@ const SETTING_LIMITS = {
   lineTimeoutMs: [1_000, 120_000], decisionTimeoutMs: [5_000, 600_000], jobDecisionMs: [30_000, 3_600_000], concurrency: [1, 16],
   burstEveryMs: [0, 86_400_000], burstMs: [0, 3_600_000],
 };
+const MODEL_ROLES = Object.freeze(["model", "chatModel", "toolModel", "tacticalModel", "strategicModel", "memoryModel"]);
+const PROVIDER_ROLES = Object.freeze(["provider", "chatProvider", "toolProvider", "tacticalProvider", "strategicProvider", "memoryProvider"]);
+const URL_ROLES = Object.freeze(["apiUrl", "chatUrl", "toolUrl", "tacticalUrl", "strategicUrl", "memoryUrl"]);
+const KEY_ROLES = Object.freeze(["apiKey", "chatApiKey", "toolApiKey", "tacticalApiKey", "strategicApiKey", "memoryApiKey"]);
 const KEY_MASK = "********";
 const ANTHROPIC_DEFAULT_MODEL = "claude-haiku-5-5";
 function normalizeSettings(input, base) {
@@ -105,9 +134,19 @@ function normalizeSettings(input, base) {
   if (["local", "remote"].includes(input.mode)) out.mode = input.mode;
   if (providers.PROVIDERS.includes(input.provider)) out.provider = input.provider;
   if (typeof input.remoteUrl === "string") out.remoteUrl = input.remoteUrl.trim().replace(/\/+$/, "").slice(0, 300);
-  if (typeof input.apiUrl === "string") out.apiUrl = input.apiUrl.trim().replace(/\/+$/, "").slice(0, 300);
+  for (const key of URL_ROLES) {
+    if (typeof input[key] === "string") out[key] = input[key].trim().replace(/\/+$/, "").slice(0, 300);
+  }
   if (typeof input.apiKey === "string" && input.apiKey !== KEY_MASK) out.apiKey = input.apiKey.trim().slice(0, 500);
-  for (const key of ["model", "chatModel", "keepAlive", "pauseWhenLoaded", "pinnedModel"]) if (typeof input[key] === "string") out[key] = input[key].trim().slice(0, 200);
+  for (const key of KEY_ROLES) {
+    if (typeof input[key] === "string" && input[key] !== KEY_MASK) out[key] = input[key].trim().slice(0, 500);
+  }
+  for (const key of MODEL_ROLES) {
+    if (typeof input[key] === "string") out[key] = input[key].trim().slice(0, 200);
+  }
+  for (const key of PROVIDER_ROLES) {
+    if (providers.PROVIDERS.includes(input[key])) out[key] = input[key];
+  }
   for (const [key, [min, max]] of Object.entries(SETTING_LIMITS)) {
     if (input[key] !== undefined && input[key] !== "" && Number.isFinite(Number(input[key]))) out[key] = Math.max(min, Math.min(max, Math.trunc(Number(input[key]))));
   }
@@ -121,7 +160,14 @@ function finishSettings(out, base) {
   out.provider = providers.PROVIDERS.includes(out.provider) ? out.provider : "ollama";
   // An Ollama tag means nothing to the Claude API: its fastest model instead.
   if (out.provider === "anthropic" && /:/.test(out.model)) out.model = ANTHROPIC_DEFAULT_MODEL;
-  if (out.provider === "anthropic" && /:/.test(out.chatModel || "")) out.chatModel = "";
+  // Multi-model: apply the same fix to chatModel and other roles
+  for (const key of MODEL_ROLES) {
+    if (out.provider === "anthropic" && /:/.test(out[key] || "")) out[key] = "";
+  }
+  // Per-role provider validation
+  for (const key of PROVIDER_ROLES) {
+    if (out[key] && !providers.PROVIDERS.includes(out[key])) out[key] = "";
+  }
   return out;
 }
 function loadSettings() {
@@ -148,10 +194,27 @@ function target() {
   if (isOllama()) return { provider: "ollama", url: ollamaUrl(), apiKey: cfg.mode === "remote" ? cfg.apiKey : "" };
   return { provider: cfg.provider, url: providers.baseUrl({ provider: cfg.provider, url: cfg.apiUrl }), apiKey: cfg.apiKey };
 }
+// Role-specific targets for multi-model routing (R18)
+function targetFor(role) {
+  const roleProvider = cfg[`${role}Provider`] || cfg.provider;
+  const roleUrl = cfg[`${role}Url`] || cfg.apiUrl;
+  const roleApiKey = cfg[`${role}ApiKey`] || cfg.apiKey;
+  const isOllamaRole = roleProvider === "ollama";
+  if (isOllamaRole) {
+    const roleMode = roleUrl && roleUrl !== LOCAL_OLLAMA_URL ? "remote" : cfg.mode;
+    return { provider: "ollama", url: roleMode === "remote" ? roleUrl : LOCAL_OLLAMA_URL, apiKey: roleMode === "remote" ? roleApiKey : "" };
+  }
+  return { provider: roleProvider, url: providers.baseUrl({ provider: roleProvider, url: roleUrl }), apiKey: roleApiKey };
+}
 const serverUrl = () => target().url;
-// One completion from the chosen provider.
-function complete(options) {
-  return providers.generate(target(), { keepAlive: isOllama() ? cfg.keepAlive : undefined, model: activeModel(), ...options });
+// Get the model for a specific role (falls back to base model)
+function modelFor(role) {
+  const roleModel = cfg[`${role}Model`];
+  return roleModel || cfg.model;
+}
+// One completion from the chosen provider for a specific role.
+function complete(options, role = "model") {
+  return providers.generate(targetFor(role), { keepAlive: isOllama() ? cfg.keepAlive : undefined, model: modelFor(role), ...options });
 }
 // One model does everything (chat and decisions), so the GPU never swaps
 // between two. With a separate chat model configured, the brain picks the
@@ -163,11 +226,15 @@ function noteSpeed(model, ms) {
   if (!model || !Number.isFinite(ms)) return;
   speed.set(model, { ms: Math.round(ms), at: Date.now() });
 }
-function modelCandidates() { return [...new Set([cfg.model, cfg.chatModel].filter(Boolean))]; }
+function modelCandidates() { return [...new Set(MODEL_ROLES.map((r) => cfg[r]).filter(Boolean))]; }
 // A model picked by hand on the dashboard (pinnedModel) overrides "fastest
 // first" until it is cleared; it is still the one model for everything.
 function activeModel() { return cfg.pinnedModel || state.activeModel || cfg.model; }
-const chatModel = activeModel;
+const chatModel = () => modelFor("chatModel");
+const toolModel = () => modelFor("toolModel");
+const tacticalModel = () => modelFor("tacticalModel");
+const strategicModel = () => modelFor("strategicModel");
+const memoryModel = () => modelFor("memoryModel");
 function pickActive(reason, choice) {
   if (cfg.pinnedModel) { state.activeReason = "picked on the dashboard"; return; }
   if (!choice || choice === state.activeModel) return;
@@ -207,7 +274,7 @@ const pauseWords = () => String(cfg.pauseWhenLoaded || "").split(",").map((v) =>
 // Settings as the dashboard sees them: the key itself is never sent back.
 function publicSettings() {
   return { ...cfg, apiKey: cfg.apiKey ? KEY_MASK : "", localUrl: LOCAL_OLLAMA_URL, url: serverUrl(), providers: providers.PROVIDERS,
-    defaultUrls: providers.DEFAULT_URLS };
+    defaultUrls: providers.DEFAULT_URLS, providerMeta: providers.PROVIDER_META };
 }
 const CORP_STRATEGY_MS = 15 * 60_000;
 // Bots chat among themselves often where a player can read local.
@@ -415,21 +482,22 @@ async function writeLine(event) {
   // A fleet order in plain words: JSON actions, not a chat line.
   if (event.kind === "interpret") {
     try {
-      const answer = await askJSON(prompts.orderPrompt((event.context || {}).heard), 120);
+      const answer = await askJSON(prompts.orderPrompt((event.context || {}).heard), 120, prompts.BASE_SYSTEM, cfg.decisionTimeoutMs, "tacticalModel");
       state.ordersRead = (state.ordersRead || 0) + 1;
       return answer ? JSON.stringify({ actions: Array.isArray(answer.actions) ? answer.actions.slice(0, 4) : [] }) : "";
-    } catch (error) { noteFailure("fleet order", activeModel(), error); return ""; }
+    } catch (error) { noteFailure("fleet order", tacticalModel(), error); return ""; }
   }
   // Ship fits for a corporation (Settings > Ship fits): JSON, not a chat line.
   if (event.kind === "fit-suggest") {
     try {
       // Fits are long answers: a big model gets minutes, not the usual decision time.
-      const answer = await askJSON(prompts.fitPrompt(event.context || {}), 900, prompts.BASE_SYSTEM, Math.max(cfg.decisionTimeoutMs, FIT_TIMEOUT_MS));
+      const answer = await askJSON(prompts.fitPrompt(event.context || {}), 900, prompts.BASE_SYSTEM, Math.max(cfg.decisionTimeoutMs, FIT_TIMEOUT_MS), "strategicModel");
       return answer && Array.isArray(answer.fits) ? JSON.stringify({ fits: answer.fits.slice(0, 3), note: String(answer.note || "").slice(0, 300) }) : "";
-    } catch (error) { noteFailure("ship fits", activeModel(), error); return ""; }
+    } catch (error) { noteFailure("ship fits", strategicModel(), error); return ""; }
   }
   ensurePersona(event);
   const model = chatModel();
+  const toolModelName = toolModel();
   const corporationID = Number(event.persona && event.persona.corporationID) || 0;
   if (corporationID && typeof event.voice === "string") rememberVoice(corporationID, event.voice);
   let response;
@@ -439,10 +507,10 @@ async function writeLine(event) {
   // Only when what they said reads like a request: a tool call costs a second
   // round trip to the model, and most chat is just chat.
   const heard = String((event.context || {}).heard || "");
-  if (TOOL_KINDS.has(String(event.kind)) && !noTools.has(model) && ASKS_FOR_ACTION.test(heard)) {
+  if (TOOL_KINDS.has(String(event.kind)) && !noTools.has(toolModelName) && ASKS_FOR_ACTION.test(heard)) {
     try {
-      const answer = await providers.chatWithTools(target(), {
-        model, system, tools: GAME_TOOLS, maxTokens: 96, temperature: 0.9, timeoutMs: cfg.lineTimeoutMs,
+      const answer = await providers.chatWithTools(targetFor("toolModel"), {
+        model: toolModelName, system, tools: GAME_TOOLS, maxTokens: 96, temperature: 0.9, timeoutMs: cfg.lineTimeoutMs,
         keepAlive: isOllama() ? cfg.keepAlive : undefined,
         prompt: `${promptText}\nIf they ask you to do something you have a tool for, call the tool and also answer them in one line.`,
       });
@@ -455,8 +523,8 @@ async function writeLine(event) {
       response = answer.text || (commands.length ? "On it." : "");
     } catch (error) {
       // A model without tools answers 400: remember it and write plain lines.
-      if (Number(error && error.status) === 400) noTools.add(model);
-      else { noteFailure("chat line", model, error); return ""; }
+      if (Number(error && error.status) === 400) noTools.add(toolModelName);
+      else { noteFailure("chat line", toolModelName, error); return ""; }
     }
   }
   if (response === undefined || response === "") {
@@ -472,7 +540,7 @@ async function writeLine(event) {
           maxTokens: 96,
           temperature: 0.95,
           timeoutMs: attempt ? Math.max(cfg.lineTimeoutMs, 12_000) : cfg.lineTimeoutMs,
-        });
+        }, "chatModel");
         break;
       } catch (error) {
         const kind = noteFailure("chat line", model, error);
@@ -487,7 +555,7 @@ async function writeLine(event) {
   if (!checked.text && response) {
     // One more try, told what was wrong; a player may be waiting.
     try {
-      const again = await complete({ model, system, prompt: `${promptText}\nYour last answer was unusable (${checked.why}). Write a different line.`, maxTokens: 96, temperature: 0.95, timeoutMs: cfg.lineTimeoutMs });
+      const again = await complete({ model, system, prompt: `${promptText}\nYour last answer was unusable (${checked.why}). Write a different line.`, maxTokens: 96, temperature: 0.95, timeoutMs: cfg.lineTimeoutMs }, "chatModel");
       checked = cleanLine(again, speakerName, [], heardText);
     } catch (error) { noteFailure("chat line", model, error); }
   }
@@ -513,9 +581,9 @@ function ensurePersona(event) {
   const id = Number(event.characterID) || 0;
   if (!id || memory.persona(id) || state.personasPending.has(id)) return;
   state.personasPending.add(id);
-  askJSON(prompts.personaPrompt(event.persona || {}), 80)
+  askJSON(prompts.personaPrompt(event.persona || {}), 80, prompts.BASE_SYSTEM, cfg.decisionTimeoutMs, "chatModel")
     .then((answer) => { if (answer && answer.temper) memory.setPersona(id, answer); })
-    .catch((error) => noteFailure("persona", activeModel(), error))
+    .catch((error) => noteFailure("persona", chatModel(), error))
     .finally(() => state.personasPending.delete(id));
 }
 
@@ -640,9 +708,9 @@ function decide(events, snapshot) {
 // How long a ship-fit answer may take (the server waits a little longer).
 const FIT_TIMEOUT_MS = Math.min(600_000, Number(process.env.BRAIN_FIT_TIMEOUT_MS) || 210_000);
 
-async function askJSON(promptText, maxTokens, system = prompts.BASE_SYSTEM, timeoutMs = cfg.decisionTimeoutMs) {
+async function askJSON(promptText, maxTokens, system = prompts.BASE_SYSTEM, timeoutMs = cfg.decisionTimeoutMs, role = "strategicModel") {
   if (isPaused()) return null;
-  const text = await complete({ system, prompt: promptText, maxTokens, temperature: 0.4, json: true, timeoutMs });
+  const text = await complete({ system, prompt: promptText, maxTokens, temperature: 0.4, json: true, timeoutMs }, role);
   return providers.parseJSON(text);
 }
 
@@ -659,7 +727,7 @@ async function chooseJobs(snapshot) {
       "Pilots: " + JSON.stringify(batch.map((b) => ({ id: b.characterID, specialty: b.specialty, system: b.systemID, inSpace: b.inSpace, ship: b.ship || undefined, wallet: b.wallet || undefined,
         orders: ((snapshot.orders || {})[b.corporationID] || []).map((order) => order.text) }))),
       'Answer JSON only: {"jobs":[{"id":123,"kind":"mining"}]}',
-    ].join("\n"), 400);
+    ].join("\n"), 400, prompts.BASE_SYSTEM, cfg.decisionTimeoutMs, "strategicModel");
     for (const job of (answer && answer.jobs) || []) {
       if (WORK_KINDS.includes(String(job.kind))) {
         state.pending.push({ type: "assign", characterID: Number(job.id), kind: String(job.kind) });
@@ -706,7 +774,7 @@ async function corpStrategy(snapshot) {
       "Politics (rare, for a reason): the universe right now: " + JSON.stringify(snapshot.story ? { coalitions: snapshot.story.coalitions, incursions: snapshot.story.incursions, recent: (snapshot.story.recent || []).slice(0, 5).map((row) => row.text) } : {}) +
         ". A corporation may band together with friendly corporations from this list against common enemies (coalitionWith: their ids, coalitionName: a name); a coalition becomes a real alliance in the game under that name, so name it like one, walk out of its coalition when it is betrayed or its allies are useless (leaveCoalition: true), or replace a failing CEO (replaceCeo: true, why). Leave these out unless the corporation's situation calls for them.",
       'Answer JSON only: {"corporations":[{"id":123,"priorities":["economy","security"],"orders":["industry","defend"],"build":[{"typeID":587,"quantity":5,"why":"replacement frigates"}],"shipStyle":["caldari","missiles"],"warOn":456,"capitals":false,"coalitionWith":[789],"coalitionName":"Northern Pact"}]}',
-    ].join("\n"), 800);
+    ].join("\n"), 800, prompts.BASE_SYSTEM, cfg.decisionTimeoutMs, "strategicModel");
     for (const corp of (answer && answer.corporations) || []) {
       if (Number(corp.warOn) > 0) {
         state.pending.push({ type: "declare-war", corporationID: Number(corp.id), targetCorporationID: Number(corp.warOn) });
@@ -767,7 +835,7 @@ async function gangCalls(snapshot) {
       `Enemies on grid: ${JSON.stringify(gang.enemies)}.`,
       "Pick the primary (an enemy entityID) and say whether to retreat (true only when losing badly, or when your corporation's rules say to leave).",
       'Answer JSON only: {"primary":123,"retreat":false}',
-    ].join("\n"), 120, prompts.systemPrompt(guideFor(gang.corporationID)));
+    ].join("\n"), 120, prompts.systemPrompt(guideFor(gang.corporationID)), cfg.decisionTimeoutMs, "tacticalModel");
     if (!answer) continue;
     if (Number(answer.primary) > 0 && gang.enemies.some((enemy) => enemy.entityID === Number(answer.primary))) {
       state.pending.push({ type: "gang-primary", gangID: gang.id, targetEntityID: Number(answer.primary) });
@@ -859,7 +927,7 @@ async function conversationLine(convo, bots, snapshot) {
     recall: memory.recall(speaker.characterID, (talking.length ? talking : around).map((row) => ({ id: row.characterID, name: row.name }))),
     persona: memory.persona(speaker.characterID), player: first ? convo.player : null, toPlayer: convo.toPlayer || "",
     topic, facts: banterRules.FACTS, said: guard.recent(8), voice: guideFor(speaker.corporationID).voice,
-  })}${note}`, 140, prompts.systemPrompt(guideFor(speaker.corporationID)));
+  })}${note}`, 140, prompts.systemPrompt(guideFor(speaker.corporationID)), cfg.decisionTimeoutMs, "chatModel");
   let answer = await ask();
   const names = around.map((row) => row.name);
   const lastText = convo.lines.length ? convo.lines[convo.lines.length - 1].text : "";
@@ -973,7 +1041,7 @@ function noteJobs(snapshot) {
 // Older memories summed up, a couple a pass, so nothing is forgotten.
 async function summarize(limit = 2) {
   for (const item of memory.summaryDue(limit)) {
-    const answer = await askJSON(prompts.summaryPrompt(item), 220);
+    const answer = await askJSON(prompts.summaryPrompt(item), 220, prompts.BASE_SYSTEM, cfg.decisionTimeoutMs, "memoryModel");
     const text = answer && typeof answer.summary === "string" ? answer.summary.replace(/\s+/g, " ").trim() : "";
     if (text && filter.allowed(text)) { memory.applySummary(item, text); state.summaries = (state.summaries || 0) + 1; }
   }
@@ -1010,7 +1078,7 @@ async function growGuides(snapshot) {
     .slice(0, GUIDE_BATCH);
   for (const { row, guide } of due) {
     const specialties = Object.entries(row.specialties || {}).sort((a, b) => b[1] - a[1]);
-    const answer = await askJSON(prompts.guidePrompt({ ...row, name: row.name, specialty: specialties[0] && specialties[0][0], voice: state.voices.get(Number(row.corporationID)) }, guide), 500);
+    const answer = await askJSON(prompts.guidePrompt({ ...row, name: row.name, specialty: specialties[0] && specialties[0][0], voice: state.voices.get(Number(row.corporationID)) }, guide), 500, prompts.BASE_SYSTEM, cfg.decisionTimeoutMs, "strategicModel");
     const lessons = (answer && Array.isArray(answer.lessons) ? answer.lessons : [])
       .map((lesson) => clean(lesson)).filter((lesson) => lesson && filter.allowed(lesson)).slice(0, 8);
     if (!lessons.length) continue;
@@ -1130,7 +1198,8 @@ async function handleEvents(body) {
 // The dashboard's view of the brain.
 function overview() {
   return {
-    model: activeModel(), chatModel: activeModel(), activeReason: state.activeReason || "", decisionModel: cfg.model, ollama: serverUrl(), provider: cfg.provider || "ollama", mode: cfg.mode, modelReady: state.modelReady, lastError: state.lastError || null,
+    model: activeModel(), chatModel: chatModel(), toolModel: toolModel(), tacticalModel: tacticalModel(), strategicModel: strategicModel(), memoryModel: memoryModel(),
+    activeReason: state.activeReason || "", decisionModel: cfg.model, ollama: serverUrl(), provider: cfg.provider || "ollama", mode: cfg.mode, modelReady: state.modelReady, lastError: state.lastError || null,
     online: state.modelReady && !isPaused(), paused: isPaused(), pausedBy: state.manualPause ? "dashboard" : state.pausedBy,
     served: state.served, decided: state.decided, filtered: state.filtered, failed: state.failed, pending: state.pending.length,
     failures: state.failures, lastFailure: state.lastFailure, configuredChatModel: cfg.chatModel || cfg.model,
@@ -1182,7 +1251,8 @@ async function testServer(body = {}) {
   // line timeout means bots fall back to built-in lines.
   const timings = [];
   const fallbackModel = provider === "anthropic" ? ANTHROPIC_DEFAULT_MODEL : cfg.model;
-  const wanted = [...new Set([body.model || fallbackModel, body.chatModel || cfg.chatModel || body.model || fallbackModel].filter(Boolean))];
+  // Test all configured models for all roles
+  const wanted = [...new Set(MODEL_ROLES.map((r) => body[r] || cfg[r]).filter(Boolean))];
   for (const name of wanted) {
     if (models.length && !models.some((m) => m.startsWith(name))) { timings.push({ model: name, ok: false, error: "not on this server" }); continue; }
     const t0 = Date.now();
