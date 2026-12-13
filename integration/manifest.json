@@ -1875,7 +1875,7 @@
   "addonFiles": {
     "addons/playerbots/brain/banter.js": "3acbf534e024a08321438548b6ef1bc6efb70952cc3d05d5d793386bb598129c",
     "addons/playerbots/brain/filter.js": "9a0f3c6b05724426727870ad8e48613731436e7bbc63e449c2e0727048ff936b",
-    "addons/playerbots/brain/index.js": "277dca02e87003df2d0e7364a3f57b7938a812cf032e086bfe93cab263da1388",
+    "addons/playerbots/brain/index.js": "0d7255a557bb6cbc569dfc004baa0eaddeab238d22b30decdbd05ee2d00f9595",
     "addons/playerbots/brain/life.js": "8869be234b1d1b26d658d070e3b3d74256abed9b46ba66824936bb52a53a60e5",
     "addons/playerbots/brain/memory.js": "b91d699be6d0de11c9477615ba6a35677606600685bc6d72d45ba445abe8a50d",
     "addons/playerbots/brain/prompts.js": "b41a2a51186110e45286512beb839999c76b6d7d4a9739d9e4376e0cdaf9f22d",
