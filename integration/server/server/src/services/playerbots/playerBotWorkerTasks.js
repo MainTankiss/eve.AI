@@ -737,12 +737,233 @@ function killSummarySortBoards(payload = {}) {
   return { pilots, corporations, ships };
 }
 
+// Scan market supply for a list of types across stations. Returns the best
+// stations to buy from, sorted by coverage and cost. Offloads the heavy
+// station/offer iteration from the main thread.
+function marketScanSupply(payload = {}) {
+  const needs = (Array.isArray(payload.needs) ? payload.needs : [])
+    .map((need) => ({
+      typeID: Math.trunc(Number(need && need.typeID)) || 0,
+      quantity: Math.max(1, Math.trunc(Number(need && (need.quantity !== undefined ? need.quantity : need.units))) || 1),
+    }))
+    .filter((need) => need.typeID > 0);
+  const offersByType = payload.offersByType || {};
+  const restockShare = Number.isFinite(Number(payload.restockShare)) ? Number(payload.restockShare) : 0.5;
+  const maxTypesPerRun = Math.max(1, Math.trunc(Number(payload.maxTypesPerRun) || 15));
+  const jitaBuyStationID = normalizePositiveInteger(payload.jitaBuyStationID) || 60003760;
+
+  const jitaSet = new Set(
+    (Array.isArray(payload.jitaStationIDs) ? payload.jitaStationIDs : []).map(normalizePositiveInteger).filter(Boolean),
+  );
+  const offersLookup = (typeID) => (
+    offersByType instanceof Map
+      ? offersByType.get(typeID)
+      : offersByType[typeID] || offersByType[String(typeID)]
+  ) || [];
+  for (const { typeID } of needs) {
+    for (const offer of offersLookup(typeID)) {
+      if (offer && offer.isJita === true) {
+        const sid = normalizePositiveInteger(offer.stationID);
+        if (sid) jitaSet.add(sid);
+      }
+    }
+  }
+  const isJita = (stationID) => jitaSet.has(normalizePositiveInteger(stationID));
+
+  const allHubs = (Array.isArray(payload.allHubStationIDs) ? payload.allHubStationIDs : [])
+    .map(normalizePositiveInteger)
+    .filter(Boolean);
+  const singleHub = normalizePositiveInteger(payload.hubStationID);
+  const targetHubs = Array.isArray(payload.hubStationIDs) && payload.hubStationIDs.length
+    ? payload.hubStationIDs.map(normalizePositiveInteger).filter(Boolean)
+    : singleHub
+      ? [singleHub]
+      : allHubs;
+  const knownAllHubs = [...new Set([...allHubs, ...targetHubs])];
+
+  const plansByHub = {};
+  for (const hubStationID of targetHubs) {
+    if (!hubStationID || isJita(hubStationID)) {
+      plansByHub[hubStationID] = null;
+      continue;
+    }
+    const otherHubIDs = new Set(knownAllHubs.filter((id) => id && id !== hubStationID));
+    const bySource = new Map();
+    for (const entry of needs) {
+      const typeID = normalizePositiveInteger(entry.typeID);
+      const target = entry.quantity;
+      if (!typeID || target <= 0) continue;
+      const offers = offersLookup(typeID);
+      const hubStock = offers
+        .filter((offer) => normalizePositiveInteger(offer && offer.stationID) === hubStationID)
+        .reduce((total, offer) => total + (Number(offer && offer.quantity) || 0), 0);
+      if (hubStock >= target * restockShare) continue;
+
+      const usable = offers.filter((offer) =>
+        Number(offer && offer.price) > 0 &&
+        Number(offer && offer.quantity) > 0 &&
+        normalizePositiveInteger(offer && offer.stationID) !== hubStationID,
+      );
+      const seed = usable
+        .filter((offer) => isJita(normalizePositiveInteger(offer.stationID)))
+        .sort((left, right) => Number(left.price) - Number(right.price))[0] || null;
+      const hub = usable
+        .filter((offer) => otherHubIDs.has(normalizePositiveInteger(offer.stationID)) &&
+          (!seed || Number(offer.price) < Number(seed.price)))
+        .sort((left, right) => Number(left.price) - Number(right.price))[0] || null;
+      const source = hub || seed;
+      if (!source) continue;
+
+      const srcStationID = normalizePositiveInteger(source.stationID);
+      const key = isJita(srcStationID) ? "jita" : srcStationID;
+      if (!bySource.has(key)) bySource.set(key, { items: [], value: 0 });
+      const group = bySource.get(key);
+      const quantity = target - hubStock;
+      group.items.push({ typeID, quantity, referencePrice: Number(source.price) });
+      group.value += quantity * Number(source.price);
+    }
+
+    const best = [...bySource.entries()].sort((left, right) => right[1].value - left[1].value)[0];
+    if (!best) {
+      plansByHub[hubStationID] = null;
+      continue;
+    }
+    const items = best[1].items.slice(0, maxTypesPerRun);
+    let sourceStationID = 0;
+    if (best[0] === "jita") {
+      const jitaCandidates = scoreSellStationsForPackage(items, offersByType, isJita)
+        .filter((candidate) => candidate.isJita);
+      jitaCandidates.sort((left, right) =>
+        Number(right.complete) - Number(left.complete) ||
+        right.coverage - left.coverage ||
+        left.estimatedCost - right.estimatedCost ||
+        left.stationID - right.stationID);
+      sourceStationID = normalizePositiveInteger(jitaCandidates[0] && jitaCandidates[0].stationID) || jitaBuyStationID;
+    } else {
+      sourceStationID = normalizePositiveInteger(best[0]);
+    }
+    plansByHub[hubStationID] = sourceStationID
+      ? { hubStationID, sourceStationID, items }
+      : null;
+  }
+
+  return singleHub && !Array.isArray(payload.hubStationIDs)
+    ? { plansByHub, plan: plansByHub[singleHub] ?? null }
+    : { plansByHub };
+}
+
+// Plan routes for many bots at once. Payload: { bots: [{ characterID, fromSystemID, toSystemID, avoidSystems[], shipTypeID }], maxHops }
+// Returns: { routes: Map<characterID, { path: systemID[], distance: number, gates: number }> }
+function routePlanMany(payload = {}) {
+  const bots = Array.isArray(payload.bots) ? payload.bots : [];
+  const maxHops = Math.max(1, Math.trunc(Number(payload.maxHops) || 20));
+  const systemJumps = payload.systemJumps || {}; // Map<fromSystemID, Map<toSystemID, jumpCount>>
+  const gateConnections = payload.gateConnections || {}; // Map<systemID, connectedSystemID[]>
+
+  // Build adjacency if not provided
+  const adj = {};
+  for (const [from, targets] of Object.entries(gateConnections)) {
+    adj[from] = targets.map(Number).filter(Boolean);
+  }
+  for (const [from, jumpMap] of Object.entries(systemJumps)) {
+    if (!adj[from]) adj[from] = [];
+    for (const to of Object.keys(jumpMap)) {
+      if (!adj[from].includes(Number(to))) adj[from].push(Number(to));
+    }
+  }
+
+  const results = new Map();
+  for (const bot of bots) {
+    const from = Math.trunc(Number(bot.fromSystemID) || 0);
+    const to = Math.trunc(Number(bot.toSystemID) || 0);
+    const avoid = new Set((Array.isArray(bot.avoidSystems) ? bot.avoidSystems : []).map(Number).filter(Boolean));
+    if (!from || !to || from === to) {
+      results.set(bot.characterID, { path: [], distance: 0, gates: 0 });
+      continue;
+    }
+    if (avoid.has(from) || avoid.has(to)) {
+      results.set(bot.characterID, { path: [], distance: 0, gates: 0 });
+      continue;
+    }
+    // BFS
+    const queue = [{ system: from, path: [from], dist: 0 }];
+    const visited = new Set([from]);
+    let found = null;
+    while (queue.length) {
+      const { system, path, dist } = queue.shift();
+      if (system === to) { found = { path, dist, gates: path.length - 1 }; break; }
+      if (dist >= maxHops) continue;
+      const neighbors = adj[system] || [];
+      for (const next of neighbors) {
+        if (visited.has(next) || avoid.has(next)) continue;
+        visited.add(next);
+        queue.push({ system: next, path: [...path, next], dist: dist + 1 });
+      }
+    }
+    results.set(bot.characterID, found || { path: [], distance: 0, gates: 0 });
+  }
+  return { routes: Object.fromEntries(results) };
+}
+
+// Optimize skill training plans for many bots. Payload: { bots: [{ characterID, currentSP, skills: { typeID: level } }, targetSP?, focusAreas[]?] }
+// Returns: { plans: Map<characterID, { skillQueue: [{ typeID, fromLevel, toLevel, timeMs }], estimatedSP: number }> }
+function skillOptimizeMany(payload = {}) {
+  const bots = Array.isArray(payload.bots) ? payload.bots : [];
+  const targetSP = Math.max(0, Math.trunc(Number(payload.targetSP) || 0));
+  const focusAreas = new Set(Array.isArray(payload.focusAreas) ? payload.focusAreas : []);
+
+  const SKILL_RANKS = payload.skillRanks || {};
+  const SKILL_PRIMARY = payload.skillPrimaryAttr || {};
+  const SKILL_SECONDARY = payload.skillSecondaryAttr || {};
+  const ATTR_VALUES = payload.attributes || {};
+
+  const results = new Map();
+  for (const bot of bots) {
+    const charID = Math.trunc(Number(bot.characterID) || 0);
+    const currentSP = Math.max(0, Math.trunc(Number(bot.currentSP) || 0));
+    const skills = bot.skills || {};
+    const attrs = ATTR_VALUES[charID] || { memory: 17, intelligence: 17, perception: 17, willpower: 17, charisma: 17 };
+
+    const queue = [];
+    for (const [typeIDStr, level] of Object.entries(skills)) {
+      const typeID = Math.trunc(Number(typeIDStr) || 0);
+      const currentLevel = Math.max(0, Math.min(5, Math.trunc(Number(level) || 0)));
+      if (currentLevel >= 5) continue;
+      const rank = SKILL_RANKS[typeID] || 1;
+      const primary = SKILL_PRIMARY[typeID] || "memory";
+      const secondary = SKILL_SECONDARY[typeID] || "intelligence";
+      const primaryVal = attrs[primary] || 17;
+      const secondaryVal = attrs[secondary] || 17;
+      const effectiveAttr = primaryVal + secondaryVal / 2;
+      for (let toLevel = currentLevel + 1; toLevel <= 5; toLevel++) {
+        const spForLevel = (toLevel * toLevel * rank * 256) / effectiveAttr;
+        const spPerHour = effectiveAttr * 60 * 60;
+        const isFocus = focusAreas.has(String(typeID));
+        queue.push({ typeID, fromLevel: toLevel - 1, toLevel, timeMs: spForLevel * 1000, spPerHour, isFocus, rank });
+      }
+    }
+    queue.sort((a, b) => (b.isFocus - a.isFocus) || (b.spPerHour - a.spPerHour));
+    let estimatedSP = currentSP;
+    const plan = [];
+    for (const item of queue) {
+      if (targetSP > 0 && estimatedSP >= targetSP) break;
+      plan.push({ typeID: item.typeID, fromLevel: item.fromLevel, toLevel: item.toLevel, timeMs: item.timeMs });
+      estimatedSP += item.timeMs / 1000 * item.spPerHour / 3600;
+    }
+    results.set(charID, { skillQueue: plan, estimatedSP: Math.trunc(estimatedSP) });
+  }
+  return { plans: Object.fromEntries(results) };
+}
+
 const TASKS = {
   colonyFindBestSpot,
   industryEvaluateCandidates,
   tradePrecomputeHubPlans,
   rankingsBuildBoards,
   killSummarySortBoards,
+  marketScanSupply,
+  routePlanMany,
+  skillOptimizeMany,
 };
 
 function runTaskSync(task, payload) {
@@ -781,4 +1002,7 @@ module.exports = {
   tradePrecomputeHubPlans,
   rankingsBuildBoards,
   killSummarySortBoards,
+  marketScanSupply,
+  routePlanMany,
+  skillOptimizeMany,
 };

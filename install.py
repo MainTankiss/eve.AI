@@ -83,6 +83,24 @@ def load_performance():
     return module
 
 
+def ensure_performance_addon() -> Path | None:
+    """Ensure the performance addon is available. Returns its root or None.
+    If not found in standard locations, prints clear instructions."""
+    root = performance_root()
+    if root is not None:
+        return root
+    # Not found - print actionable guidance
+    print("Warning: EveJS performance add-on not found.")
+    print("  It is a separate repository that provides server performance patches.")
+    print("  To enable it, either:")
+    print("    1. Clone it next to this folder:")
+    print(f"         git clone https://github.com/kroryan/evejs-performance {PACKAGE_ROOT.parent / 'evejs-performance'}")
+    print("    2. Or set EVEJS_PERFORMANCE_DIR to its path.")
+    print("    3. Or install from a built ZIP (which includes it in vendor/evejs-performance).")
+    print("  Continuing without it - the server will run but without performance patches.")
+    return None
+
+
 def patch_for(relative: str) -> dict | None:
     path = PATCH_ROOT / (relative.replace("/", "__") + ".json")
     return patchlib.read_patch(path) if path.is_file() else None
@@ -320,10 +338,12 @@ def install(target: Path, overlay_files: list[str], settings: dict, version: str
                 copy_managed(INTEGRATION_ROOT / relative, relative)
         # EveJS performance is installed with Playerbots: its own edits, and
         # how much of the machine the server may use.
-        performance = load_performance()
-        if performance is not None:
-            previous_share = (performance.read_state(target) or {}).get("share")
-            performance.install(target, share or previous_share or "half")
+        perf_root = ensure_performance_addon()
+        if perf_root is not None:
+            performance = load_performance()
+            if performance is not None:
+                previous_share = (performance.read_state(target) or {}).get("share")
+                performance.install(target, share or previous_share or "half")
 
         for source in sorted(ADDON_SOURCE.rglob("*")):
             if not source.is_file() or "__pycache__" in source.parts or source.suffix == ".pyc":
@@ -701,8 +721,7 @@ def docker_main(arguments: argparse.Namespace, target: Path, manifest: dict) -> 
         return 0
 
     backup, removed = install(target, overlay_files, settings, version, manifest, arguments.share)
-    if performance_root() is None:
-        print("Note: the EveJS performance add-on was not found next to this package; it was not installed.")
+    # The install() call already printed a warning if performance was not found.
     print(f"Playerbots {version} installed for EveJS {manifest['evejsVersion']}.".replace("  ", " "))
     if conflicts:
         print(f"Replaced {len(conflicts)} changed or missing server files; the old ones are in the backup.")

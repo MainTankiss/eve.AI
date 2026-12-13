@@ -112,7 +112,11 @@ export function setupPanel({ open = false } = {}) {
         <label>Provider<select class="field" id="setup-provider"><option value="anthropic">Claude API</option><option value="openai">OpenAI or compatible</option></select></label>
         <label>API key<input class="field" id="setup-key" type="password" autocomplete="off"><small>Kept in the brain's own volume, never shown again.</small></label>
         <label>Address (OpenAI-compatible only)<input class="field" id="setup-api-url" type="url" placeholder="https://api.openai.com/v1"></label>
-      </div><div class="toolbar"><button type="button" class="btn primary" data-setup="api-go">${icon("check")}<span>Test and use</span></button></div></div>
+      </div>
+      <div class="form-grid mt-14" id="setup-models" hidden>
+        <label>Model<select class="field" id="setup-model"><option value="">Fetch models first</option></select><small>Pick a model that supports tool calling (the brain uses it for decisions and chat).</small></label>
+      </div>
+      <div class="toolbar"><button type="button" class="btn primary" id="setup-api-go" data-setup="api-go">${icon("check")}<span>Test and use</span></button></div></div>
       <ul class="setup-log" id="brain-setup-log"></ul>
     </div>${open ? "" : ""}</div>`;
 }
@@ -133,19 +137,21 @@ export function wireSetup(host, onDone) {
       else if (action === "api") showStep(panel, "api");
       else if (action === "other-go") {
         const url = String(panel.querySelector("#setup-url").value || "").trim();
-        const settings = { provider: "ollama", mode: "remote", remoteUrl: url, apiKey: String(panel.querySelector("#setup-url-key").value || "") };
+        const settings = { provider: "ollama", mode: "remote", remoteUrl: url, apiKey: panel.querySelector("#setup-url-key").value || "" };
         say(panel, `Testing ${url}…`);
         const result = await test(settings);
         if (result.ok || (result.models || []).length) await useOllama(panel, settings, result, true, onDone);
         else say(panel, `No answer: ${result.error || "unknown error"}`, "bad");
       } else if (action === "api-go") {
         const provider = panel.querySelector("#setup-provider").value;
-        const settings = { provider, apiKey: String(panel.querySelector("#setup-key").value || ""), apiUrl: provider === "openai" ? String(panel.querySelector("#setup-api-url").value || "").trim() : "" };
+        const apiKey = panel.querySelector("#setup-key").value || "";
+        const apiUrl = provider === "openai" ? String(panel.querySelector("#setup-api-url").value || "").trim() : "";
+        const settings = { provider, apiKey, apiUrl };
         say(panel, "Testing the API…");
         const result = await test(settings);
         if (!result.ok && !(result.models || []).length) say(panel, `No answer: ${result.error || "unknown error"}`, "bad");
         else {
-          const model = provider === "anthropic" ? (pick(result.models, result.timings) || "claude-haiku-5-5") : pick(result.models, result.timings);
+          const model = panel.querySelector("#setup-model").value || pick(result.models, result.timings);
           if (!model) say(panel, "The API answered but listed no models; enter one under All brain settings.", "warn");
           else await save(panel, settings, model, onDone);
         }
@@ -154,4 +160,44 @@ export function wireSetup(host, onDone) {
       for (const control of panel.querySelectorAll("button[data-setup]")) control.disabled = false;
     }
   });
+
+  // Auto-fetch models when provider/key/url changes in the API setup step
+  const providerSel = panel.querySelector("#setup-provider");
+  const keyInput = panel.querySelector("#setup-key");
+  const urlInput = panel.querySelector("#setup-api-url");
+  const modelDiv = panel.querySelector("#setup-models");
+  const modelSel = panel.querySelector("#setup-model");
+  let fetchAbort = null;
+  async function fetchModels() {
+    if (fetchAbort) fetchAbort.abort();
+    const controller = new AbortController();
+    fetchAbort = controller;
+    const provider = providerSel.value;
+    const apiKey = keyInput.value.trim();
+    const apiUrl = provider === "openai" ? urlInput.value.trim() : "";
+    if (!apiKey) { modelDiv.hidden = true; return; }
+    modelDiv.hidden = false;
+    modelSel.innerHTML = `<option value=\"\">Fetching…</option>`;
+    modelSel.disabled = true;
+    try {
+      const result = await postJSON("/api/brain-test", { provider, apiKey, apiUrl }, { signal: controller.signal });
+      if (result && (result.models || []).length) {
+        const opts = result.models.map((m) => `<option value=\"${esc(m)}\">${esc(m)}</option>`).join("");
+        modelSel.innerHTML = opts;
+        // Pre-select the fastest tool-capable model if available
+        const fast = pick(result.models, result.timings);
+        if (fast) modelSel.value = fast;
+      } else {
+        modelSel.innerHTML = `<option value=\"\">No models listed</option>`;
+      }
+    } catch (e) {
+      if (e.name !== "AbortError") modelSel.innerHTML = `<option value=\"\">Error: ${esc(e.message)}</option>`;
+    } finally {
+      if (fetchAbort === controller) modelSel.disabled = false;
+    }
+  }
+  for (const input of [providerSel, keyInput, urlInput]) {
+    input.addEventListener("input", () => { if (!modelDiv.hidden || input === keyInput) fetchModels(); });
+    input.addEventListener("change", () => { if (!modelDiv.hidden || input === keyInput) fetchModels(); });
+  }
 }

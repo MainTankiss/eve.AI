@@ -277,6 +277,89 @@
     "maximum": 120,
     "env": "MAP_SAVE_SECONDS"
   },
+  "brainEnabled": {
+    "label": "Run a local brain for bot chat and decisions",
+    "description": "Starts the model server (the brain) on this PC when Game starts. Turn it on after you have set the provider, model and API key below. Leave off to use the bots' built-in lines.",
+    "group": "Brain model server",
+    "type": "boolean",
+    "default": false,
+    "env": "BRAIN_ENABLED"
+  },
+  "brainPort": {
+    "label": "Brain listen port",
+    "description": "Port the local brain listens on for the game server (default 26010).",
+    "group": "Brain model server",
+    "type": "integer",
+    "default": 26010,
+    "minimum": 1024,
+    "maximum": 65535,
+    "env": "BRAIN_PORT"
+  },
+  "brainProvider": {
+    "label": "Model server",
+    "description": "Where the brain's words come from: ollama (a local or remote Ollama, or Open WebUI), openai (any OpenAI-compatible chat API such as NVIDIA build API, OpenRouter, vLLM or llama.cpp server) or anthropic (the Claude API).",
+    "group": "Brain model server",
+    "type": "string",
+    "default": "ollama",
+    "maxLength": 32,
+    "env": "BRAIN_PROVIDER"
+  },
+  "brainModel": {
+    "label": "Decision model",
+    "description": "Model the brain uses for chat and job picks, for example qwen2.5:14b on Ollama or minimaxai/minimax-m3.1-flash on the NVIDIA build API.",
+    "group": "Brain model server",
+    "type": "string",
+    "default": "qwen2.5:14b",
+    "maxLength": 96,
+    "env": "BRAIN_MODEL"
+  },
+  "brainApiUrl": {
+    "label": "API address",
+    "description": "Base address of the model server. Leave empty for the provider's own address (https://api.openai.com/v1 for OpenAI, https://api.anthropic.com for Claude). For Ollama this is http://host:11434 or http://host:3000/ollama for Open WebUI.",
+    "group": "Brain model server",
+    "type": "string",
+    "default": "",
+    "maxLength": 256,
+    "env": "BRAIN_API_URL"
+  },
+  "brainApiKey": {
+    "label": "API key",
+    "description": "API key for the model server. Stored in config/playerbots-native.json on this PC only; never part of the add-on. Ollama does not need one (only Open WebUI and hosted APIs do).",
+    "group": "Brain model server",
+    "type": "string",
+    "default": "",
+    "maxLength": 512,
+    "env": "BRAIN_API_KEY"
+  },
+  "brainConcurrency": {
+    "label": "Brain lines at once",
+    "description": "How many chat lines the brain writes in parallel. A remote API can handle more than a local GPU; 2 is safe everywhere.",
+    "group": "Brain model server",
+    "type": "integer",
+    "default": 2,
+    "minimum": 1,
+    "maximum": 32,
+    "env": "BRAIN_CONCURRENCY"
+  },
+  "brainTimeoutMs": {
+    "label": "Line timeout (ms)",
+    "description": "Longest the brain waits for one model line before falling back to a built-in bot line. Remote APIs benefit from a higher value than a local GPU.",
+    "group": "Brain model server",
+    "type": "integer",
+    "default": 8000,
+    "minimum": 1000,
+    "maximum": 120000,
+    "env": "BRAIN_LINE_TIMEOUT_MS"
+  },
+  "brainUrl": {
+    "label": "Model server address",
+    "description": "Address of an existing brain to use instead of starting a local one, for example http://host:26010. Leave empty to start a local brain on the Brain listen port.",
+    "group": "Brain model server",
+    "type": "string",
+    "default": "",
+    "maxLength": 256,
+    "env": "BRAIN_URL"
+  },
   "verboseTraceFiles": {
     "type": "boolean",
     "default": false,

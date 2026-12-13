@@ -10,10 +10,14 @@ const DEFAULT_WORKER_FILE = path.join(__dirname, "playerBotWorkerTasks.js");
 // Total old-generation heap the pool may hold across all its workers. The
 // server itself runs with a much larger heap (8 GB by default), so the
 // workers must not be allowed to add an unbounded multiple of it when the
-// pool scales with the host's thread count.
-const WORKER_HEAP_BUDGET_MB = 2048;
+// pool scales with the host's thread count. Default 3 GB budget allows
+// more workers on large hosts; each worker gets a proportional share.
+const WORKER_HEAP_BUDGET_MB = 3072;
 const WORKER_HEAP_MIN_MB = 64;
-const WORKER_HEAP_MAX_MB = 128;
+// Per-worker cap raised to 256 MB so large workloads (rankings, trade
+// precompute with many hubs) don't OOM. The pool budget still limits the
+// total across all workers.
+const WORKER_HEAP_MAX_MB = 256;
 
 function defaultWorkerCount() {
   const parallel = typeof os.availableParallelism === "function"
@@ -23,13 +27,14 @@ function defaultWorkerCount() {
   // compute-worker baseline. The game thread, the save worker and the main
   // process keep the remaining 15%, so off-loaded add-on work (colony spot
   // search, industry candidate evaluation, trade hub precompute, ranking
-  // boards) never starves the server's own ticks. Workers spawn lazily --
-  // idle cost is zero until a workload is actually queued -- so a high
-  // ceiling only matters at high bot count, not at idle. 64 is an absolute
-  // ceiling to prevent worker explosion on very large hosts.
+  // boards, market scanning, route planning, skill optimization) never starves
+  // the server's own ticks. Workers spawn lazily -- idle cost is zero until a
+  // workload is actually queued -- so a high ceiling only matters at high bot
+  // count, not at idle. 128 is an absolute ceiling to prevent worker explosion
+  // on very large hosts.
   const wanted = Math.trunc(Number(process.env.EVEJS_PLAYERBOTS_COMPUTE_THREADS) || 0);
-  if (wanted > 0) return Math.min(64, wanted);
-  return Math.max(1, Math.min(64, Math.floor((Number(parallel) || 2) * 0.85)));
+  if (wanted > 0) return Math.min(128, wanted);
+  return Math.max(1, Math.min(128, Math.floor((Number(parallel) || 2) * 0.85)));
 }
 
 // Per-worker old-generation limit. An explicit per-worker setting always
@@ -53,7 +58,7 @@ function workerHeapLimitMb(maxWorkers) {
 
 function createComputePool(options = {}) {
   const maxWorkers = Math.max(1, Math.trunc(Number(options.maxWorkers) || defaultWorkerCount()));
-  const maxQueue = Math.max(1, Math.trunc(Number(options.maxQueue) || 64));
+  const maxQueue = Math.max(1, Math.trunc(Number(options.maxQueue) || 256));
   const timeoutMs = Math.max(1, Math.trunc(Number(options.timeoutMs) || 5000));
   const fallbackSync = options.fallbackSync !== false;
   const workerFile = options.workerFile ? path.resolve(options.workerFile) : DEFAULT_WORKER_FILE;

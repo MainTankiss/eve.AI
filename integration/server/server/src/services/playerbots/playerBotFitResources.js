@@ -18,7 +18,9 @@ const deps = {
 // pilot's skills, never the map: keeping maps held every superseded copy
 // alive (5 GB in 11 hours, 6 Dec perf log).
 const answers = new Map();
-const MAX_ANSWERS = 20_000;
+// Reduced from 20,000 to 8,000 to limit peak memory; entries are
+// re-validated on skill change via the fingerprint.
+const MAX_ANSWERS = 8_000;
 const prints = new WeakMap(); // skill map -> fingerprint (computed once per map)
 
 function skillPrint(map) {
