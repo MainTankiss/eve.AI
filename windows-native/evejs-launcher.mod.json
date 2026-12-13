@@ -2,7 +2,7 @@
   "schemaVersion": 3,
   "id": "evejs-playerbots-native",
   "displayName": "Playerbots (Windows, Luna Update)",
-  "version": "0.2.152.20",
+  "version": "0.2.152.22",
   "description": "Windows Native Luna Playerbots with level 1 Security, Mining, and Distribution agent work, corporation income, and stock or multicore support.",
   "kind": "source-integrated",
   "supportedBackends": [
@@ -272,21 +272,6 @@
         "restart": "game_server"
       },
       {
-        "label": "Player corporation bot limit",
-        "description": "Maximum recruited bots per player corporation. Human pilots also count toward the separate total member limit.",
-        "group": "Corporation recruitment",
-        "type": "integer",
-        "default": 1000,
-        "minimum": 1,
-        "maximum": 15000,
-        "id": "playerCorporationBotLimit",
-        "file": "options",
-        "key": [
-          "playerCorporationBotLimit"
-        ],
-        "restart": "game_server"
-      },
-      {
         "label": "Dashboard port",
         "description": "Open http://127.0.0.1:PORT/ after starting Game.",
         "group": "Local dashboard",
@@ -314,6 +299,21 @@
         "file": "options",
         "key": [
           "apiPort"
+        ],
+        "restart": "game_server"
+      },
+      {
+        "label": "Player corporation bot limit",
+        "description": "Maximum recruited bots per player corporation. Human pilots also count toward the separate total member limit.",
+        "group": "Corporation recruitment",
+        "type": "integer",
+        "default": 1000,
+        "minimum": 1,
+        "maximum": 15000,
+        "id": "playerCorporationBotLimit",
+        "file": "options",
+        "key": [
+          "playerCorporationBotLimit"
         ],
         "restart": "game_server"
       },
@@ -349,7 +349,7 @@
       },
       {
         "label": "Player corporation bot profit share (%)",
-        "description": "Share of each bot’s cumulative net profit paid to its player-led corporation. Set 0 to disable new contributions.",
+        "description": "Share of each bot's cumulative net profit paid to its player-led corporation. Set 0 to disable new contributions.",
         "group": "Corporation income",
         "type": "integer",
         "default": 75,
@@ -486,6 +486,414 @@
           "verboseTraceFiles"
         ],
         "restart": "game_server"
+      },
+      {
+        "label": "Run a local brain for bot chat and decisions",
+        "group": "Brain model server",
+        "type": "boolean",
+        "id": "brainEnabled",
+        "file": "options",
+        "key": [
+          "brainEnabled"
+        ],
+        "restart": "game_server",
+        "default": false,
+        "description": "Starts the model server (the brain) on this PC when Game starts. Turn it on after you have set the provider, model and API key below. Leave off to use the bots' built-in lines."
+      },
+      {
+        "label": "Brain listen port",
+        "group": "Brain model server",
+        "type": "integer",
+        "id": "brainPort",
+        "file": "options",
+        "key": [
+          "brainPort"
+        ],
+        "restart": "game_server",
+        "default": 26010,
+        "minimum": 1024,
+        "maximum": 65535,
+        "description": "Port the local brain listens on for the game server (default 26010)."
+      },
+      {
+        "label": "Model server",
+        "group": "Brain model server",
+        "type": "string",
+        "id": "brainProvider",
+        "file": "options",
+        "key": [
+          "brainProvider"
+        ],
+        "restart": "game_server",
+        "default": "ollama",
+        "maxLength": 32,
+        "description": "Where the brain's words come from: ollama (a local or remote Ollama, or Open WebUI), openai (any OpenAI-compatible chat API such as NVIDIA build API, OpenRouter, vLLM or llama.cpp server) or anthropic (the Claude API)."
+      },
+      {
+        "label": "Decision model",
+        "group": "Brain model server",
+        "type": "string",
+        "id": "brainModel",
+        "file": "options",
+        "key": [
+          "brainModel"
+        ],
+        "restart": "game_server",
+        "default": "qwen2.5:14b",
+        "maxLength": 96,
+        "description": "Model the brain uses for chat and job picks, for example qwen2.5:14b on Ollama or minimaxai/minimax-m3.1-flash on the NVIDIA build API."
+      },
+      {
+        "label": "API address",
+        "group": "Brain model server",
+        "type": "string",
+        "id": "brainApiUrl",
+        "file": "options",
+        "key": [
+          "brainApiUrl"
+        ],
+        "restart": "game_server",
+        "default": "",
+        "maxLength": 256,
+        "description": "Base address of the model server. Leave empty for the provider's own address (https://api.openai.com/v1 for OpenAI, https://api.anthropic.com for Claude). For Ollama this is http://host:11434 or http://host:3000/ollama for Open WebUI."
+      },
+      {
+        "label": "API key",
+        "group": "Brain model server",
+        "type": "string",
+        "id": "brainApiKey",
+        "file": "options",
+        "key": [
+          "brainApiKey"
+        ],
+        "restart": "game_server",
+        "default": "",
+        "maxLength": 512,
+        "description": "API key for the model server. Stored in config/playerbots-native.json on this PC only; never part of the add-on. Ollama does not need one (only Open WebUI and hosted APIs do)."
+      },
+      {
+        "label": "Brain lines at once",
+        "group": "Brain model server",
+        "type": "integer",
+        "id": "brainConcurrency",
+        "file": "options",
+        "key": [
+          "brainConcurrency"
+        ],
+        "restart": "game_server",
+        "default": 2,
+        "minimum": 1,
+        "maximum": 32,
+        "description": "How many chat lines the brain writes in parallel. A remote API can handle more than a local GPU; 2 is safe everywhere."
+      },
+      {
+        "label": "Line timeout (ms)",
+        "group": "Brain model server",
+        "type": "integer",
+        "id": "brainTimeoutMs",
+        "file": "options",
+        "key": [
+          "brainTimeoutMs"
+        ],
+        "restart": "game_server",
+        "default": 8000,
+        "minimum": 1024,
+        "maximum": 120000,
+        "description": "Longest the brain waits for one model line before falling back to a built-in bot line. Remote APIs benefit from a higher value than a local GPU."
+      },
+      {
+        "label": "Model server address",
+        "group": "Brain model server",
+        "type": "string",
+        "id": "brainUrl",
+        "file": "options",
+        "key": [
+          "brainUrl"
+        ],
+        "restart": "game_server",
+        "default": "",
+        "maxLength": 256,
+        "description": "Address of an existing brain service to use instead of starting a local one, for example http://host:26010. Leave empty to start a local brain on the Brain listen port."
+      },
+      {
+        "label": "Chat model",
+        "group": "Brain model server",
+        "type": "string",
+        "id": "brainChatModel",
+        "file": "options",
+        "key": [
+          "brainChatModel"
+        ],
+        "restart": "game_server",
+        "default": "",
+        "maxLength": 96,
+        "description": "Model for NPC conversations and player replies. Falls back to Decision model if empty."
+      },
+      {
+        "label": "Tool model",
+        "group": "Brain model server",
+        "type": "string",
+        "id": "brainToolModel",
+        "file": "options",
+        "key": [
+          "brainToolModel"
+        ],
+        "restart": "game_server",
+        "default": "",
+        "maxLength": 96,
+        "description": "Model for function calling and player instructions. Falls back to Decision model if empty."
+      },
+      {
+        "label": "Tactical model",
+        "group": "Brain model server",
+        "type": "string",
+        "id": "brainTacticalModel",
+        "file": "options",
+        "key": [
+          "brainTacticalModel"
+        ],
+        "restart": "game_server",
+        "default": "",
+        "maxLength": 96,
+        "description": "Model for combat and short-term decisions. Falls back to Decision model if empty."
+      },
+      {
+        "label": "Strategic model",
+        "group": "Brain model server",
+        "type": "string",
+        "id": "brainStrategicModel",
+        "file": "options",
+        "key": [
+          "brainStrategicModel"
+        ],
+        "restart": "game_server",
+        "default": "",
+        "maxLength": 96,
+        "description": "Model for corporation planning and long-term decisions. Falls back to Decision model if empty."
+      },
+      {
+        "label": "Memory model",
+        "group": "Brain model server",
+        "type": "string",
+        "id": "brainMemoryModel",
+        "file": "options",
+        "key": [
+          "brainMemoryModel"
+        ],
+        "restart": "game_server",
+        "default": "",
+        "maxLength": 96,
+        "description": "Model for summaries, guides and memory maintenance. Falls back to Decision model if empty."
+      },
+      {
+        "label": "Chat model provider",
+        "group": "Brain model server",
+        "type": "string",
+        "id": "brainChatProvider",
+        "file": "options",
+        "key": [
+          "brainChatProvider"
+        ],
+        "restart": "game_server",
+        "default": "",
+        "maxLength": 32,
+        "description": "Provider for the chat model (ollama, openai, anthropic, nvidia, openrouter). Falls back to main provider if empty."
+      },
+      {
+        "label": "Tool model provider",
+        "group": "Brain model server",
+        "type": "string",
+        "id": "brainToolProvider",
+        "file": "options",
+        "key": [
+          "brainToolProvider"
+        ],
+        "restart": "game_server",
+        "default": "",
+        "maxLength": 32,
+        "description": "Provider for the tool model. Falls back to main provider if empty."
+      },
+      {
+        "label": "Tactical model provider",
+        "group": "Brain model server",
+        "type": "string",
+        "id": "brainTacticalProvider",
+        "file": "options",
+        "key": [
+          "brainTacticalProvider"
+        ],
+        "restart": "game_server",
+        "default": "",
+        "maxLength": 32,
+        "description": "Provider for the tactical model. Falls back to main provider if empty."
+      },
+      {
+        "label": "Strategic model provider",
+        "group": "Brain model server",
+        "type": "string",
+        "id": "brainStrategicProvider",
+        "file": "options",
+        "key": [
+          "brainStrategicProvider"
+        ],
+        "restart": "game_server",
+        "default": "",
+        "maxLength": 32,
+        "description": "Provider for the strategic model. Falls back to main provider if empty."
+      },
+      {
+        "label": "Memory model provider",
+        "group": "Brain model server",
+        "type": "string",
+        "id": "brainMemoryProvider",
+        "file": "options",
+        "key": [
+          "brainMemoryProvider"
+        ],
+        "restart": "game_server",
+        "default": "",
+        "maxLength": 32,
+        "description": "Provider for the memory model. Falls back to main provider if empty."
+      },
+      {
+        "label": "Chat model API address",
+        "group": "Brain model server",
+        "type": "string",
+        "id": "brainChatUrl",
+        "file": "options",
+        "key": [
+          "brainChatUrl"
+        ],
+        "restart": "game_server",
+        "default": "",
+        "maxLength": 256,
+        "description": "Base address for the chat model. Leave empty to use main API address."
+      },
+      {
+        "label": "Tool model API address",
+        "group": "Brain model server",
+        "type": "string",
+        "id": "brainToolUrl",
+        "file": "options",
+        "key": [
+          "brainToolUrl"
+        ],
+        "restart": "game_server",
+        "default": "",
+        "maxLength": 256,
+        "description": "Base address for the tool model. Leave empty to use main API address."
+      },
+      {
+        "label": "Tactical model API address",
+        "group": "Brain model server",
+        "type": "string",
+        "id": "brainTacticalUrl",
+        "file": "options",
+        "key": [
+          "brainTacticalUrl"
+        ],
+        "restart": "game_server",
+        "default": "",
+        "maxLength": 256,
+        "description": "Base address for the tactical model. Leave empty to use main API address."
+      },
+      {
+        "label": "Strategic model API address",
+        "group": "Brain model server",
+        "type": "string",
+        "id": "brainStrategicUrl",
+        "file": "options",
+        "key": [
+          "brainStrategicUrl"
+        ],
+        "restart": "game_server",
+        "default": "",
+        "maxLength": 256,
+        "description": "Base address for the strategic model. Leave empty to use main API address."
+      },
+      {
+        "label": "Memory model API address",
+        "group": "Brain model server",
+        "type": "string",
+        "id": "brainMemoryUrl",
+        "file": "options",
+        "key": [
+          "brainMemoryUrl"
+        ],
+        "restart": "game_server",
+        "default": "",
+        "maxLength": 256,
+        "description": "Base address for the memory model. Leave empty to use main API address."
+      },
+      {
+        "label": "Chat model API key",
+        "group": "Brain model server",
+        "type": "string",
+        "id": "brainChatApiKey",
+        "file": "options",
+        "key": [
+          "brainChatApiKey"
+        ],
+        "restart": "game_server",
+        "default": "",
+        "maxLength": 512,
+        "description": "API key for the chat model. Leave empty to use main API key."
+      },
+      {
+        "label": "Tool model API key",
+        "group": "Brain model server",
+        "type": "string",
+        "id": "brainToolApiKey",
+        "file": "options",
+        "key": [
+          "brainToolApiKey"
+        ],
+        "restart": "game_server",
+        "default": "",
+        "maxLength": 512,
+        "description": "API key for the tool model. Leave empty to use main API key."
+      },
+      {
+        "label": "Tactical model API key",
+        "group": "Brain model server",
+        "type": "string",
+        "id": "brainTacticalApiKey",
+        "file": "options",
+        "key": [
+          "brainTacticalApiKey"
+        ],
+        "restart": "game_server",
+        "default": "",
+        "maxLength": 512,
+        "description": "API key for the tactical model. Leave empty to use main API key."
+      },
+      {
+        "label": "Strategic model API key",
+        "group": "Brain model server",
+        "type": "string",
+        "id": "brainStrategicApiKey",
+        "file": "options",
+        "key": [
+          "brainStrategicApiKey"
+        ],
+        "restart": "game_server",
+        "default": "",
+        "maxLength": 512,
+        "description": "API key for the strategic model. Leave empty to use main API key."
+      },
+      {
+        "label": "Memory model API key",
+        "group": "Brain model server",
+        "type": "string",
+        "id": "brainMemoryApiKey",
+        "file": "options",
+        "key": [
+          "brainMemoryApiKey"
+        ],
+        "restart": "game_server",
+        "default": "",
+        "maxLength": 512,
+        "description": "API key for the memory model. Leave empty to use main API key."
       }
     ]
   }

@@ -91,6 +91,24 @@ backup.
 - **Roster seeding CPU threshold** from 25% to 900% (100% is one CPU core;
   default 85%) under **Configure → Population**.
 
+## Brain (model server)
+
+Bot chat and job decisions can use a language model instead of the bots' built-in lines. Under **Mods → Playerbots → Configure → Brain model server**:
+
+| Setting | What it does |
+|---|---|
+| **Run a local brain** | Start the brain service on this PC when Game starts. Off keeps the bots' built-in lines. |
+| **Brain listen port** | Port the local brain listens on (default 26010). |
+| **Model server** | ollama (a local or remote Ollama, or Open WebUI), openai (any OpenAI-compatible chat API — NVIDIA build API, OpenRouter, vLLM, llama.cpp, LM Studio …) or anthropic (the Claude API). |
+| **Decision model** | The model id the brain asks. qwen2.5:14b suits Ollama; for an OpenAI-compatible server use that server's model id; for Claude use a Claude model id. |
+| **API address** | Base address of the model server. Empty uses the provider's own address (OpenAI, Claude). For Ollama: http://host:11434, or http://host:3000/ollama for Open WebUI. Empty with Model server = ollama uses Ollama on this PC (http://127.0.0.1:11434). |
+| **API key** | Only for Open WebUI and hosted APIs. Stored on this PC only, never in the package. |
+| **Model server address** | Use an existing brain service instead of starting a local one, for example http://host:26010. Leave empty to start a local brain. |
+| **Brain lines at once** | How many chat lines the brain writes in parallel. A remote API can handle more than a local GPU; 2 is safe everywhere. |
+| **Line timeout (ms)** | Longest the brain waits for one model line before falling back to a built-in bot line. Remote APIs benefit from a higher value than a local GPU. |
+
+The Launcher's choices are applied when Game starts and win over anything set on the dashboard's Brain page. The dashboard's Brain page can still adjust the rest live (a separate chat model, burst timers, a pinned model). Save, then **Start Stack**. The brain logs to the server console as `[brain]`.
+
 ## Recruit bots into your corporation
 
 1. In **Mods → Playerbots → Configure → Corporation recruitment**, enter the

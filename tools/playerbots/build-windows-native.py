@@ -87,6 +87,11 @@ def stage_payload(payload: Path, manifest: dict) -> dict[str, str | None]:
     for path in sorted((ADDON / "dashboard").rglob("*")):
         if path.is_file() and "__pycache__" not in path.parts:
             native_files[f"{NATIVE_PREFIX}/dashboard/{path.relative_to(ADDON / 'dashboard').as_posix()}"] = path
+    # The brain runs on the native install as a child process of the server.
+    brain_dir = ADDON / "brain"
+    for path in sorted(brain_dir.rglob("*")):
+        if path.is_file() and "__pycache__" not in path.parts:
+            native_files[f"{NATIVE_PREFIX}/brain/{path.relative_to(brain_dir).as_posix()}"] = path
     # Files only earlier releases used. They stay listed so Disable removes them.
     for path in sorted((NATIVE / "legacy").rglob("*")):
         if path.is_file():
