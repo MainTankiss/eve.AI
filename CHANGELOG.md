@@ -3,7 +3,57 @@
 Newest first. The Docker add-on keeps the upstream version number (0.2.152);
 the Windows launcher package adds a fourth number for its own releases.
 
-## Native 0.2.152.20 candidate (EveJS 261130.2)
+## R18: Multicore Performance, Stall Elimination and Multi-Model AI Brain (Windows Native 0.2.152.22, Docker 0.2.152)
+
+**Core Objectives Achieved:**
+- **Stall elimination**: Adaptive worker scaling, priority-based task queues (CRITICAL/HIGH/NORMAL/LOW/MAINTENANCE), per-task fallback policies, stale task rejection
+- **Multicore utilization**: Worker pool scales 1-128 based on event-loop P95, heap pressure, host CPU; game thread headroom reserved
+- **Multi-provider AI brain**: NVIDIA NIM, OpenRouter (free models), Anthropic, OpenAI-compatible, Ollama; dynamic model discovery with free-model filtering
+- **Multi-model task routing**: 5 roles (chat, tool, tactical, strategic, memory) with per-role provider/URL/API key, fallback to base model
+- **Complete Launcher/Dashboard integration**: 30 new native settings, guided setup with provider presets, model selection per role
+
+**Worker Pool (`playerBotWorkerPool.js`):**
+- Adaptive scaling based on `playerBotLoadController` metrics (every 30s)
+- 5 priority queues with workload classes (GAMEPLAY, ECONOMY, CORPORATE, BACKGROUND, MAINTENANCE)
+- Task registry with metadata (priority, class, estimated duration)
+- CRITICAL (routePlanMany) never waits behind BACKGROUND (rankingsBuildBoards)
+- Synchronous fallback only for small bounded tasks; heavy tasks defer/reject
+
+**Brain Providers (`providers.js`):**
+- NVIDIA NIM: `https://integrate.api.nvidia.com/v1` (free hosted models)
+- OpenRouter: `https://openrouter.ai/api/v1` (free via `:free` suffix)
+- OpenAI-compatible, Anthropic, Ollama (local/remote)
+- Dynamic `/models` discovery, capability detection (tools, JSON, reasoning)
+- Improved thinking stripper for qwen3/deepseek-r1/etc.
+
+**Multi-Model Routing (`brain/index.js`):**
+| Role | Purpose | Default |
+|------|---------|---------|
+| model (Decision) | Job picks, corp strategy, personas, guides | qwen2.5:14b |
+| chatModel | NPC conversations, player replies | model |
+| toolModel | Function calling, player instructions | model |
+| tacticalModel | Combat, short-term decisions | model |
+| strategicModel | Corp planning, long-term decisions | model |
+| memoryModel | Summaries, guides, memory maintenance | model |
+
+Per-role overrides: provider, URL, API key (all optional, fallback to base)
+
+**Dashboard:**
+- Brain setup: Provider presets (NVIDIA, OpenRouter, Anthropic, OpenAI, Remote Ollama), auto-fetch models
+- Brain view: Multi-model settings form, role display in overview
+
+**Native Launcher (Windows):**
+- 30 new settings in `settings.json` and `evejs-launcher.mod.json`
+- All exposed in EVEJS Launcher under "Brain model server"
+- `native.cjs` passes all role settings via env vars
+
+**Packages Built:**
+- Windows Native 0.2.152.22 (unpacked, 360 files)
+- Docker Add-on 0.2.152.22 (7.5 MB, 311 server + 53 add-on files)
+
+**Tests:** 895 tests pass (860 pass, 0 fail, 35 skipped)
+
+## Native 0.2.152.21 candidate (EveJS 261130.2)
 
 Move market planning to snapshots, bound retained site data and reduce per-pilot copying. See [file notes and validation limits](docs/native-r15.md). Shared add-on version stays at 0.2.152.
 
