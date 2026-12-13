@@ -1875,7 +1875,7 @@
   "addonFiles": {
     "addons/playerbots/brain/banter.js": "3acbf534e024a08321438548b6ef1bc6efb70952cc3d05d5d793386bb598129c",
     "addons/playerbots/brain/filter.js": "9a0f3c6b05724426727870ad8e48613731436e7bbc63e449c2e0727048ff936b",
-    "addons/playerbots/brain/index.js": "2312e529764bc9f96d97df26cc8a12b43a6e054843e5cc9c77d680e725a70043",
+    "addons/playerbots/brain/index.js": "277dca02e87003df2d0e7364a3f57b7938a812cf032e086bfe93cab263da1388",
     "addons/playerbots/brain/life.js": "8869be234b1d1b26d658d070e3b3d74256abed9b46ba66824936bb52a53a60e5",
     "addons/playerbots/brain/memory.js": "b91d699be6d0de11c9477615ba6a35677606600685bc6d72d45ba445abe8a50d",
     "addons/playerbots/brain/prompts.js": "b41a2a51186110e45286512beb839999c76b6d7d4a9739d9e4376e0cdaf9f22d",
@@ -1886,7 +1886,7 @@
     "addons/playerbots/dashboard/index.html": "fbb43acd75b1fb217ed68c914f9280a37b9ac3c8c91aadaddf5055ee2a5df5ae",
     "addons/playerbots/dashboard/js/api.js": "8928b72d6764f3ab93f7c13d62bf3d7a8d5c0540e893be234e46f2097fbc569e",
     "addons/playerbots/dashboard/js/app.js": "94560113830eca6abf75539e6f28ecd7c9fd4d664e0bfe29f123f84e18229b03",
-    "addons/playerbots/dashboard/js/brain-setup.js": "ce03b7a7d0f84646a6b7714ac54eacc437ff8d375c76a8f01b1771b55b9532c4",
+    "addons/playerbots/dashboard/js/brain-setup.js": "1c14a7e89314409b519015d1f79ca0525426f86f147398983ca37c45ef318563",
     "addons/playerbots/dashboard/js/charts.js": "1bb4fc4fa3c9ce6b6a85ba6f14be63cf383678cc78d9392d92c199d204f4ef69",
     "addons/playerbots/dashboard/js/csv.js": "461a8b9760d48cff7f28c711f0a1023132620de549faa2b5157c1537e1236818",
     "addons/playerbots/dashboard/js/drawer.js": "6c8b3c9c649e692b13fdb88819cccab7dc3114fea506c6cc86fb8ec182758561",

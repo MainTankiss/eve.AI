@@ -1167,10 +1167,14 @@ async function testServer(body = {}) {
     listed = await providers.listModels(where, 8_000, { capabilities: true });
     models = listed.map((m) => m.name).sort();
   } catch (error) {
+    // For OpenAI-compatible and Anthropic, propagate the error if we can't list models
+    if (provider !== "ollama") {
+      return { ok: false, provider, mode, url, ms: Date.now() - started, error: error.message };
+    }
     // An OpenAI-compatible server without a model list can still answer.
-    if (provider === "ollama" || /401|403/.test(String(error.message))) {
+    if (/401|403/.test(String(error.message))) {
       return { ok: false, provider, mode, url, ms: Date.now() - started,
-        error: provider === "ollama" && mode === "local" ? `${error.message}. Is the local Ollama container running? (COMPOSE_PROFILES=local-brain or local-brain-gpu in .env, then rebuild)` : error.message };
+        error: error.message };
     }
     listError = error.message;
   }
