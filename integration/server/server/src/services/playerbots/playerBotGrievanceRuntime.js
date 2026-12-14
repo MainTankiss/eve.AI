@@ -324,6 +324,56 @@ function corporationName(corporationID) {
   }
 }
 
+// Lightweight read-only list of hostile/at-war corporation pairs for coalition
+// planning: reads grievance records and open wars only (no roster scan, no
+// trade deals overview, no 500-corp sorting).
+function listHostilePairs(now = Date.now()) {
+  const pairs = [];
+  const seen = new Set();
+  const openWars = [];
+  const openWarKeys = new Set();
+  try {
+    const nowFiletime = BigInt(now) * 10_000n + 116_444_736_000_000_000n;
+    for (const war of deps.wars().listAllWars() || []) {
+      if (!war) continue;
+      let open = !war.timeFinished;
+      if (!open) {
+        try { open = BigInt(String(war.timeFinished)) > nowFiletime; } catch { open = true; }
+      }
+      if (!open) continue;
+      const by = positive(war.declaredByID);
+      const against = positive(war.againstID);
+      if (!by || !against || by === against) continue;
+      openWars.push([by, against]);
+      openWarKeys.add(`${by}:${against}`);
+      openWarKeys.add(`${against}:${by}`);
+    }
+  } catch { /* wars unavailable */ }
+  const pushPair = (victimCorporationID, aggressorCorporationID, hostile, atWarFlag) => {
+    if (!victimCorporationID || !aggressorCorporationID || victimCorporationID === aggressorCorporationID) return;
+    const key = `${victimCorporationID}:${aggressorCorporationID}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    pairs.push({ victimCorporationID, aggressorCorporationID, hostile, atWar: atWarFlag });
+  };
+  for (const record of Object.values(load().pairs)) {
+    if (!record) continue;
+    const victimID = positive(record.victimCorporationID);
+    const aggressorID = positive(record.aggressorCorporationID);
+    if (!victimID || !aggressorID || victimID === aggressorID) continue;
+    const hostile = isHostileCorporation(victimID, aggressorID, now);
+    const atWarFlag = openWarKeys.has(`${victimID}:${aggressorID}`);
+    if (hostile || atWarFlag) {
+      pushPair(victimID, aggressorID, hostile, atWarFlag);
+    }
+  }
+  for (const [by, against] of openWars) {
+    pushPair(by, against, false, true);
+    pushPair(against, by, false, true);
+  }
+  return pairs;
+}
+
 // Dashboard: every grievance, newest first, plus the bots' security status.
 function getOverview() {
   const now = Date.now();
@@ -526,6 +576,7 @@ module.exports = {
   WAR_AFTER,
   declareGrievanceWars,
   getOverview,
+  listHostilePairs,
   hasActiveHostiles,
   isHostileCharacter,
   isHostileCorporation,
