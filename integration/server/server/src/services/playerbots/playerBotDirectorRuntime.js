@@ -65,7 +65,7 @@ const MAX_DIRECTOR_ASSIGNMENT_ATTEMPTS_PER_PASS = (() => {
 const MAX_DIRECTOR_PASS_PARKED_MS = 0;
 // Refit a small capsule cohort per pass so recovery buys never create a market
 // burst. Deferred/existing recoveries do not consume this start budget.
-const MAX_CAPSULE_RECOVERIES_PER_PASS = 40;
+const MAX_CAPSULE_RECOVERIES_PER_PASS = 8;
 const ROSTER_INDEX_TTL_MS = 30_000;
 let rosterIndexCache = null;
 // A pilot with no work in any priority is looked at again after this long,
@@ -468,9 +468,30 @@ function processCapsuleRecoveryCandidates(candidates, options = {}) {
   const canStart = typeof options.canStart === "function" ? options.canStart : () => true;
   const startRecovery = typeof options.startRecovery === "function" ? options.startRecovery : () => null;
   const onStarted = typeof options.onStarted === "function" ? options.onStarted : () => {};
+  const activeBudget = options && options.budget && typeof options.budget.checkpoint === "function"
+    ? options.budget
+    : null;
+  const list = Array.isArray(candidates) ? candidates : [];
+  if (activeBudget) {
+    return (async () => {
+      let starts = 0;
+      let attempts = 0;
+      for (const candidate of list) {
+        if (starts >= maximumStarts) break;
+        await activeBudget.checkpoint();
+        if (!canStart(candidate)) continue;
+        attempts += 1;
+        const recovery = startRecovery(candidate);
+        if (!recovery || recovery.success !== true || recovery.existing === true) continue;
+        starts += 1;
+        onStarted(candidate, recovery);
+      }
+      return { starts, attempts };
+    })();
+  }
   let starts = 0;
   let attempts = 0;
-  for (const candidate of Array.isArray(candidates) ? candidates : []) {
+  for (const candidate of list) {
     if (starts >= maximumStarts) break;
     if (!canStart(candidate)) continue;
     attempts += 1;
@@ -944,14 +965,28 @@ function countMiningArrivals(entries, botSystemIDs, humanControlledBotIDs = new 
   return arrivals;
 }
 
-function enforceUpgradeMarketArrivalLimit(options = {}) {
+function enforceUpgradeMarketArrivalLimit(options = {}, budget = null) {
+  const MAX_RETARGETS_PER_PASS = 10;
+  const RETARGET_COOLDOWN_MS = 10 * 60_000;
+  const RETARGET_MEMO_MAX = 2048;
+  const activeBudget = budget && typeof budget.checkpoint === "function"
+    ? budget
+    : (options && options.budget && typeof options.budget.checkpoint === "function" ? options.budget : null);
+  if (!enforceUpgradeMarketArrivalLimit._retargetCheckedAt) {
+    enforceUpgradeMarketArrivalLimit._retargetCheckedAt = new Map();
+  }
+  const retargetCheckedAt = enforceUpgradeMarketArrivalLimit._retargetCheckedAt;
   const operationRuntime = require("./playerBotOperationRuntime");
   const playerBotRuntime = require("./playerBotRuntime");
-  const playerBots = typeof playerBotRuntime.getPlanningRoster === "function"
-    ? playerBotRuntime.getPlanningRoster() : playerBotRuntime.listBots();
+  const playerBots = Array.isArray(options && options.roster)
+    ? options.roster
+    : (typeof playerBotRuntime.getPlanningRoster === "function"
+      ? playerBotRuntime.getPlanningRoster() : playerBotRuntime.listBots());
   const botsByID = new Map(playerBots.map((bot) => [Number(bot.characterID), bot]));
   const botSystemIDs = new Map(playerBots.map((bot) => [Number(bot.characterID), BOT_CAPACITY.getBotSystemID(bot)]));
-  const humanControlledBotIDs = BOT_CAPACITY.getHumanControlledBotIDs(playerBots);
+  const humanControlledBotIDs = options && options.humanControlledBotIDs instanceof Set
+    ? options.humanControlledBotIDs
+    : BOT_CAPACITY.getHumanControlledBotIDs(playerBots);
   let isConnectedForMarket = null;
   try {
     const spaceRuntime = require("./playerBotSpaceRuntime");
@@ -977,32 +1012,52 @@ function enforceUpgradeMarketArrivalLimit(options = {}) {
     .sort((left, right) => (Date.parse(left.createdAt || "") || 0) - (Date.parse(right.createdAt || "") || 0));
   let queued = 0;
   let retargeted = 0;
+  let retargetChecks = 0;
   const now = Date.now();
-  for (let operation of upgrades) {
+  const processUpgrade = (operation) => {
     const characterID = Number(operation.characterID) || 0;
     const bot = botsByID.get(characterID);
-    if (!bot) continue;
+    if (!bot) return;
     const sourceStationID = Number(operation.sourceStationID) || 0;
     const restoreSource = Number.isSafeInteger(sourceStationID) && sourceStationID > 0 &&
       sourceStationID !== Number(operation.marketStationID);
     if (options.skipRetarget !== true && (restoreSource || shouldRetargetUpgradeMarket(operation)) &&
-        Number(operation.spent) <= 0 && !operation.pending && !Number(operation.newShipID) &&
+        Number(operation.spent) <= 0 && !operation.pending && !operation.pendingBuyOrder && !Number(operation.newShipID) &&
         ["to-market", "buy"].includes(operation.stage)) {
-      // Repair a destination overwritten by the old global pass once.
-      // The next normal navigation step resumes toward the real source.
-      const destinationStationID = restoreSource ? sourceStationID :
-        planDirectorUpgradeStation(bot, operation, operationRuntime);
-      if (destinationStationID && Number(destinationStationID) !== Number(operation.marketStationID)) {
-        const change = operationRuntime.retargetUnpurchasedUpgrade(characterID, destinationStationID);
-        if (change.success && !change.unchanged) {
-          operation = change.operation;
-          retargeted += 1;
+      let canQueryMarket = true;
+      const retargetKey = !restoreSource ? String(operation.operationID || characterID) : "";
+      if (!restoreSource) {
+        const lastCheckedAt = Number(retargetCheckedAt.get(retargetKey)) || 0;
+        if (retargetChecks >= MAX_RETARGETS_PER_PASS ||
+            (lastCheckedAt > 0 && now - lastCheckedAt < RETARGET_COOLDOWN_MS)) {
+          canQueryMarket = false;
+        }
+      }
+      if (canQueryMarket) {
+        // Repair a destination overwritten by the old global pass once.
+        // The next normal navigation step resumes toward the real source.
+        const destinationStationID = restoreSource ? sourceStationID :
+          planDirectorUpgradeStation(bot, operation, operationRuntime);
+        if (!restoreSource && destinationStationID !== null) {
+          retargetChecks += 1;
+          retargetCheckedAt.delete(retargetKey);
+          while (retargetCheckedAt.size >= RETARGET_MEMO_MAX) {
+            retargetCheckedAt.delete(retargetCheckedAt.keys().next().value);
+          }
+          retargetCheckedAt.set(retargetKey, now);
+        }
+        if (destinationStationID && Number(destinationStationID) !== Number(operation.marketStationID)) {
+          const change = operationRuntime.retargetUnpurchasedUpgrade(characterID, destinationStationID);
+          if (change.success && !change.unchanged) {
+            operation = change.operation;
+            retargeted += 1;
+          }
         }
       }
     }
     const destinationSystemID = stationSystemID(operation.marketStationID);
     const currentSystemID = Number(botSystemIDs.get(characterID)) || 0;
-    if (!destinationSystemID || currentSystemID === destinationSystemID || humanControlledBotIDs.has(characterID)) continue;
+    if (!destinationSystemID || currentSystemID === destinationSystemID || humanControlledBotIDs.has(characterID)) return;
     const arrivals = Number(incoming.get(destinationSystemID)) || 0;
     const residents = Number(residentCounts.get(destinationSystemID)) || 0;
     const systemLimit = marketArrivalLimit(destinationSystemID, limit);
@@ -1014,10 +1069,22 @@ function enforceUpgradeMarketArrivalLimit(options = {}) {
       );
       if (result.success) {
         queued += 1;
-        continue;
+        return;
       }
     }
     incoming.set(destinationSystemID, arrivals + 1);
+  };
+  if (activeBudget) {
+    return (async () => {
+      for (let operation of upgrades) {
+        processUpgrade(operation);
+        await activeBudget.checkpoint();
+      }
+      return { queued, retargeted, incoming };
+    })();
+  }
+  for (let operation of upgrades) {
+    processUpgrade(operation);
   }
   return { queued, retargeted, incoming };
 }
@@ -1043,69 +1110,146 @@ function getCapacityTarget(entries, humanCorporations, humanControlledBotIDs = n
   };
 }
 
-function enforceConcurrentWorkLimit(options = {}) {
-  let allEntries = listActiveWorkEntries();
-  const upgradeMarket = options.skipUpgradeMarketPlanning === true
-    ? { queued: 0, retargeted: 0, incoming: new Map() }
-    : enforceUpgradeMarketArrivalLimit();
-  // Keep the work closest to completion active; pause unfinished setup trips
-  // first so a large fresh roster cannot send everyone to Jita.
+function finalizeConcurrentWorkLimit(initialEntries, upgradeMarket, activeBudget = null) {
+  const pauseExcessColony = (entry, queuedColonyCharacterIDs) => {
+    const result = require("./playerBotOperationRuntime").queueColonySetupForDirector(
+      entry.characterID,
+      `Queued because planetary setup is limited to ${getMaxConcurrentColonySetups()} simultaneous colonies.`,
+    );
+    if (!result.success) return false;
+    try {
+      require("./playerBotSpaceRuntime").detachBotActorFromSpace(entry.characterID);
+    } catch (error) {
+      require("../../utils/logger").warn(
+        `[PlayerBots] Could not park colony-queued bot char=${entry.characterID}: ${error.message}`,
+      );
+    }
+    queuedColonyCharacterIDs.add(Number(entry.characterID));
+    return true;
+  };
+  const convertPausedColony = (entry, queuedColonyCharacterIDs) => {
+    const result = require("./playerBotOperationRuntime").queueColonySetupForDirector(
+      entry.characterID,
+      `Queued because planetary setup is limited to ${getMaxConcurrentColonySetups()} simultaneous colonies.`,
+    );
+    if (!result.success) return false;
+    queuedColonyCharacterIDs.add(Number(entry.characterID));
+    try {
+      require("./playerBotSpaceRuntime").detachBotActorFromSpace(entry.characterID);
+    } catch (error) {
+      require("../../utils/logger").warn(
+        `[PlayerBots] Could not park colony-queued bot char=${entry.characterID}: ${error.message}`,
+      );
+    }
+    return true;
+  };
+  const buildProtectedEntries = (entries, humanCorporations) => {
+    const protectedEntries = new Set();
+    for (const corporationID of humanCorporations) {
+      const productive = entries
+        .filter((entry) => entry.corporationID === corporationID && isActivelyProductiveWorkEntry(entry))
+        .sort((left, right) => workStagePriority(right) - workStagePriority(left));
+      const protectedCharacters = new Set();
+      for (const entry of productive) {
+        if (protectedCharacters.has(entry.characterID)) continue;
+        if (protectedCharacters.size >= minProductivePerHumanCorp()) break;
+        protectedCharacters.add(entry.characterID);
+        protectedEntries.add(entry);
+      }
+    }
+    return protectedEntries;
+  };
+  const pauseCapacityEntry = (entry, capacity) => {
+    const reason = `Queued because autonomous work reached the global ${capacity.limit}-job capacity.`;
+    const result = entry.source === "cycle"
+      ? require("./playerBotIndustryCycleRuntime").pauseForCapacity(entry.characterID, reason)
+      : require("./playerBotOperationRuntime").pauseForCapacity(entry.characterID, reason);
+    if (!result.success) return false;
+    try {
+      require("./playerBotSpaceRuntime").detachBotActorFromSpace(entry.characterID);
+    } catch (error) {
+      require("../../utils/logger").warn(
+        `[PlayerBots] Could not park capacity-queued bot char=${entry.characterID}: ${error.message}`,
+      );
+    }
+    return true;
+  };
+  const buildConcurrentLimitResult = (allEntries, capacity, paused, colonySetupsPaused, queuedColonyCharacterIDs) => {
+    const active = countActive();
+    if (paused > 0) {
+      require("../../utils/logger").info(
+        `[PlayerBots] Space-work capacity active=${active}/${capacity.limit} ` +
+          `queued=${paused}; per-system autonomous limit=${BOT_CAPACITY.getMaxAutonomousBotsPerSystem()}; ` +
+          "all bot presence sessions remain online.",
+      );
+    }
+    return {
+      active,
+      limit: capacity.limit,
+      configuredLimit: getMaxConcurrentWork(),
+      perSystemLimit: BOT_CAPACITY.getMaxAutonomousBotsPerSystem(),
+      assignmentLimit: capacity.limit,
+      queued: listCapacityPausedWork().length,
+      paused,
+      relocations: countActiveCapacityRelocations(allEntries),
+      colonySetups: countActiveColonySetups(allEntries),
+      colonySetupsPaused,
+      upgradeTripsQueued: upgradeMarket.queued,
+      upgradeTripsRetargeted: upgradeMarket.retargeted,
+      queuedColonyCharacterIDs: [...queuedColonyCharacterIDs],
+    };
+  };
+  if (activeBudget) {
+    return (async () => {
+      let allEntries = initialEntries;
+      const excessColonies = selectExcessColonySetups(allEntries);
+      const queuedColonyCharacterIDs = new Set();
+      let colonySetupsPaused = 0;
+      for (const entry of excessColonies) {
+        if (pauseExcessColony(entry, queuedColonyCharacterIDs)) colonySetupsPaused += 1;
+        await activeBudget.checkpoint();
+      }
+      const pausedColonies = listCapacityPausedWork().filter((candidate) =>
+        candidate.source === "operation" && candidate.work.kind === "colony");
+      for (const entry of pausedColonies) {
+        if (convertPausedColony(entry, queuedColonyCharacterIDs)) colonySetupsPaused += 1;
+        await activeBudget.checkpoint();
+      }
+      await activeBudget.checkpoint();
+      if (colonySetupsPaused || upgradeMarket.queued || upgradeMarket.retargeted) allEntries = listActiveWorkEntries();
+      const entries = getCapacityWorkEntries(allEntries);
+      const humanCorporations = onlineHumanCorporationIDs();
+      const humanControlledBotIDs = BOT_CAPACITY.getHumanControlledBotIDs();
+      const capacity = getCapacityTarget(entries, humanCorporations, humanControlledBotIDs);
+      const protectedEntries = buildProtectedEntries(entries, humanCorporations);
+      let asyncProcessOwnsWork = false;
+      try { asyncProcessOwnsWork = require("./playerBotDirectorProcessRuntime").enabled(); } catch (_) { asyncProcessOwnsWork = false; }
+      const asyncEntriesToPause = asyncProcessOwnsWork ? [] : selectWorkToPause(entries, capacity.limit, protectedEntries, humanControlledBotIDs);
+      let paused = 0;
+      for (const entry of [...asyncEntriesToPause].reverse()) {
+        if (pauseCapacityEntry(entry, capacity)) paused += 1;
+        await activeBudget.checkpoint();
+      }
+      return buildConcurrentLimitResult(allEntries, capacity, paused, colonySetupsPaused, queuedColonyCharacterIDs);
+    })();
+  }
+  let allEntries = initialEntries;
   const excessColonies = selectExcessColonySetups(allEntries);
   const queuedColonyCharacterIDs = new Set();
   let colonySetupsPaused = 0;
   for (const entry of excessColonies) {
-    const result = require("./playerBotOperationRuntime").queueColonySetupForDirector(
-      entry.characterID,
-      `Queued because planetary setup is limited to ${getMaxConcurrentColonySetups()} simultaneous colonies.`,
-    );
-    if (!result.success) continue;
-    try {
-      require("./playerBotSpaceRuntime").detachBotActorFromSpace(entry.characterID);
-    } catch (error) {
-      require("../../utils/logger").warn(
-        `[PlayerBots] Could not park colony-queued bot char=${entry.characterID}: ${error.message}`,
-      );
-    }
-    queuedColonyCharacterIDs.add(Number(entry.characterID));
-    colonySetupsPaused += 1;
+    if (pauseExcessColony(entry, queuedColonyCharacterIDs)) colonySetupsPaused += 1;
   }
-  // Convert colony trips queued by an earlier global-capacity pass into the
-  // independent PI setup queue so their pilots can take useful work meanwhile.
   for (const entry of listCapacityPausedWork().filter((candidate) =>
     candidate.source === "operation" && candidate.work.kind === "colony")) {
-    const result = require("./playerBotOperationRuntime").queueColonySetupForDirector(
-      entry.characterID,
-      `Queued because planetary setup is limited to ${getMaxConcurrentColonySetups()} simultaneous colonies.`,
-    );
-    if (!result.success) continue;
-    queuedColonyCharacterIDs.add(Number(entry.characterID));
-    colonySetupsPaused += 1;
-    try {
-      require("./playerBotSpaceRuntime").detachBotActorFromSpace(entry.characterID);
-    } catch (error) {
-      require("../../utils/logger").warn(
-        `[PlayerBots] Could not park colony-queued bot char=${entry.characterID}: ${error.message}`,
-      );
-    }
+    if (convertPausedColony(entry, queuedColonyCharacterIDs)) colonySetupsPaused += 1;
   }
   if (colonySetupsPaused || upgradeMarket.queued || upgradeMarket.retargeted) allEntries = listActiveWorkEntries();
   const entries = getCapacityWorkEntries(allEntries);
   const humanCorporations = onlineHumanCorporationIDs();
   const humanControlledBotIDs = BOT_CAPACITY.getHumanControlledBotIDs();
   const capacity = getCapacityTarget(entries, humanCorporations, humanControlledBotIDs);
-  const protectedEntries = new Set();
-  for (const corporationID of humanCorporations) {
-    const productive = entries
-      .filter((entry) => entry.corporationID === corporationID && isActivelyProductiveWorkEntry(entry))
-      .sort((left, right) => workStagePriority(right) - workStagePriority(left));
-    const protectedCharacters = new Set();
-    for (const entry of productive) {
-      if (protectedCharacters.has(entry.characterID)) continue;
-      if (protectedCharacters.size >= minProductivePerHumanCorp()) break;
-      protectedCharacters.add(entry.characterID);
-      protectedEntries.add(entry);
-    }
-  }
+  const protectedEntries = buildProtectedEntries(entries, humanCorporations);
   // With the director process, its lag-based working cap bounds the work;
   // this old global cap pausing running jobs would fight it.
   let processOwnsWork = false;
@@ -1115,43 +1259,34 @@ function enforceConcurrentWorkLimit(options = {}) {
   // in-flight work just because an order temporarily brings in a visitor.
   let paused = 0;
   for (const entry of entriesToPause.reverse()) {
-    const reason = `Queued because autonomous work reached the global ${capacity.limit}-job capacity.`;
-    const result = entry.source === "cycle"
-      ? require("./playerBotIndustryCycleRuntime").pauseForCapacity(entry.characterID, reason)
-      : require("./playerBotOperationRuntime").pauseForCapacity(entry.characterID, reason);
-    if (!result.success) continue;
-    try {
-      require("./playerBotSpaceRuntime").detachBotActorFromSpace(entry.characterID);
-    } catch (error) {
-      require("../../utils/logger").warn(
-        `[PlayerBots] Could not park capacity-queued bot char=${entry.characterID}: ${error.message}`,
-      );
-    }
-    paused += 1;
+    if (pauseCapacityEntry(entry, capacity)) paused += 1;
   }
-  const active = countActive();
-  if (paused > 0) {
-    require("../../utils/logger").info(
-      `[PlayerBots] Space-work capacity active=${active}/${capacity.limit} ` +
-        `queued=${paused}; per-system autonomous limit=${BOT_CAPACITY.getMaxAutonomousBotsPerSystem()}; ` +
-        "all bot presence sessions remain online.",
-    );
+  return buildConcurrentLimitResult(allEntries, capacity, paused, colonySetupsPaused, queuedColonyCharacterIDs);
+}
+
+function enforceConcurrentWorkLimit(options = {}, budget = null) {
+  const activeBudget = budget && typeof budget.checkpoint === "function"
+    ? budget
+    : (options && options.budget && typeof options.budget.checkpoint === "function" ? options.budget : null);
+  const allEntries = listActiveWorkEntries();
+  const upgradeOptions = {};
+  if (Array.isArray(options && options.roster)) upgradeOptions.roster = options.roster;
+  if (options && options.humanControlledBotIDs instanceof Set) {
+    upgradeOptions.humanControlledBotIDs = options.humanControlledBotIDs;
   }
-  return {
-    active,
-    limit: capacity.limit,
-    configuredLimit: getMaxConcurrentWork(),
-    perSystemLimit: BOT_CAPACITY.getMaxAutonomousBotsPerSystem(),
-    assignmentLimit: capacity.limit,
-    queued: listCapacityPausedWork().length,
-    paused,
-    relocations: countActiveCapacityRelocations(allEntries),
-    colonySetups: countActiveColonySetups(allEntries),
-    colonySetupsPaused,
-    upgradeTripsQueued: upgradeMarket.queued,
-    upgradeTripsRetargeted: upgradeMarket.retargeted,
-    queuedColonyCharacterIDs: [...queuedColonyCharacterIDs],
-  };
+  if (activeBudget) {
+    return (async () => {
+      const upgradeMarket = options.skipUpgradeMarketPlanning === true
+        ? { queued: 0, retargeted: 0, incoming: new Map() }
+        : await enforceUpgradeMarketArrivalLimit(upgradeOptions, activeBudget);
+      await activeBudget.checkpoint();
+      return await finalizeConcurrentWorkLimit(allEntries, upgradeMarket, activeBudget);
+    })();
+  }
+  const upgradeMarket = options.skipUpgradeMarketPlanning === true
+    ? { queued: 0, retargeted: 0, incoming: new Map() }
+    : enforceUpgradeMarketArrivalLimit(upgradeOptions);
+  return finalizeConcurrentWorkLimit(allEntries, upgradeMarket);
 }
 
 function colonyStagePriority(stage) {
@@ -1207,67 +1342,149 @@ function listCapacityPausedWork() {
   return [...operations, ...cycles];
 }
 
-function resumeCapacityQueuedWork(options = {}) {
+function resumeCapacityQueuedWork(options = {}, budget = null) {
+  const activeBudget = budget && typeof budget.checkpoint === "function"
+    ? budget
+    : (options && options.budget && typeof options.budget.checkpoint === "function" ? options.budget : null);
   const requestedMaximum = Number(options.maxResumes);
   const maxResumes = Number.isSafeInteger(requestedMaximum)
     ? Math.max(0, requestedMaximum)
     : MAX_CAPACITY_RESUMES_PER_PASS;
-  const bots = require("./playerBotRuntime").listBots();
+  const initialPaused = Array.isArray(options.pausedWork) ? options.pausedWork : listCapacityPausedWork();
+  const activeEntries = Array.isArray(options.activeEntries)
+    ? [...options.activeEntries]
+    : getCapacityWorkEntries(listActiveWorkEntries());
+  if (!initialPaused.length || maxResumes <= 0) {
+    return {
+      active: activeEntries.length,
+      limit: getMaxConcurrentWork(),
+      resumed: 0,
+      attempts: 0,
+      queued: initialPaused.length,
+    };
+  }
+  const runtime = require("./playerBotRuntime");
+  const bots = Array.isArray(options.bots)
+    ? options.bots
+    : (typeof runtime.getPlanningRoster === "function" ? runtime.getPlanningRoster() : runtime.listBots());
   const botsByID = new Map(bots.map((bot) => [Number(bot.characterID), bot]));
-  const humanCorporations = onlineHumanCorporationIDs();
-  let activeEntries = getCapacityWorkEntries(listActiveWorkEntries());
-  let activeColonySetups = countActiveColonySetups(activeEntries);
-  const humanControlledBotIDs = BOT_CAPACITY.getHumanControlledBotIDs();
-  let capacity = getCapacityTarget(activeEntries, humanCorporations, humanControlledBotIDs);
-  const paused = listCapacityPausedWork().sort((left, right) =>
+  const humanCorporations = options.humanCorporations instanceof Set
+    ? options.humanCorporations
+    : onlineHumanCorporationIDs();
+  const humanControlledBotIDs = options.humanControlledBotIDs instanceof Set
+    ? options.humanControlledBotIDs
+    : BOT_CAPACITY.getHumanControlledBotIDs(bots);
+  const activeByCharacter = new Set();
+  const productiveByCorp = new Map();
+  const controlledActive = new Set();
+  let activeColonySetups = 0;
+  for (const active of activeEntries) {
+    if (!active) continue;
+    const cid = Number(active.characterID) || 0;
+    if (cid) activeByCharacter.add(cid);
+    if (isColonySetupEntry(active)) activeColonySetups += 1;
+    if (cid && humanControlledBotIDs.has(cid)) controlledActive.add(cid);
+    if (isActivelyProductiveWorkEntry(active) && Number(active.corporationID) > 0) {
+      let set = productiveByCorp.get(active.corporationID);
+      if (!set) {
+        set = new Set();
+        productiveByCorp.set(active.corporationID, set);
+      }
+      set.add(cid);
+    }
+  }
+  const computeCapacityLimit = () => {
+    const minPerCorp = minProductivePerHumanCorp();
+    let reserveShortfall = 0;
+    let protectedCount = 0;
+    for (const corpID of humanCorporations) {
+      const count = productiveByCorp.get(corpID)?.size || 0;
+      reserveShortfall += Math.max(0, minPerCorp - count);
+      protectedCount += Math.min(minPerCorp, count);
+    }
+    return Math.max(protectedCount, getMaxConcurrentWork() - reserveShortfall) + controlledActive.size;
+  };
+  let capacityLimit = computeCapacityLimit();
+  const paused = [...initialPaused].sort((left, right) =>
     Number(humanCorporations.has(Number((botsByID.get(right.characterID) || {}).corporationID))) -
       Number(humanCorporations.has(Number((botsByID.get(left.characterID) || {}).corporationID))) ||
     (Number(left.work.loadSheddingPausedAtMs) || 0) - (Number(right.work.loadSheddingPausedAtMs) || 0));
   let resumed = 0;
   let attempts = 0;
   const maxAttempts = maxResumes * 3;
-  for (const entry of paused) {
-    if (resumed >= maxResumes || attempts >= maxAttempts) break;
+  const tryResumeEntry = (entry) => {
     if (entry.source === "operation" && entry.work.kind === "colony" &&
-        isColonySetupEntry(entry) && !canResumeColonySetup(activeColonySetups)) continue;
+        isColonySetupEntry(entry) && !canResumeColonySetup(activeColonySetups)) return;
     const bot = botsByID.get(entry.characterID);
-    if (!bot || bot.status === "paused" || bot.autonomyPaused === true) continue;
+    if (!bot || bot.status === "paused" || bot.autonomyPaused === true) return;
     const entryKind = entry.source === "cycle" ? "industry" : entry.work.kind;
     const productive = entry.source === "cycle" || ["mine", "sell", "haul", "fulfill", "pi-collect"].includes(entryKind);
     const humanCorporationID = Number(bot.corporationID) || 0;
-    const productiveCount = activeEntries.filter((active) =>
-      active.corporationID === humanCorporationID && isActivelyProductiveWorkEntry(active),
-    ).length;
+    const productiveCount = productiveByCorp.get(humanCorporationID)?.size || 0;
     const belowHumanMinimum = humanCorporations.has(humanCorporationID) && productive &&
       productiveCount < minProductivePerHumanCorp();
-    if (activeEntries.length >= capacity.limit && !belowHumanMinimum) continue;
+    if (activeEntries.length >= capacityLimit && !belowHumanMinimum) return;
     attempts += 1;
     const result = entry.source === "cycle"
       ? require("./playerBotIndustryCycleRuntime").resumeCycle(bot.characterName)
       : require("./playerBotOperationRuntime").resumeOperation(bot.characterName, { capacityManaged: true });
-    if (!result.success) continue;
+    if (!result.success) return;
     resumed += 1;
     const work = result.operation || result.cycle || {
       ...entry.work,
       status: "active",
       loadSheddingPaused: false,
     };
-    activeEntries = getCapacityWorkEntries([...activeEntries, {
+    const nextEntry = {
       ...entry,
       corporationID: Number(work.corporationID) || Number(bot.corporationID) || 0,
       kind: entry.source === "cycle" ? "industry" : work.kind,
       stage: work.stage,
       work,
-    }]);
-    activeColonySetups = countActiveColonySetups(activeEntries);
-    capacity = getCapacityTarget(activeEntries, humanCorporations, humanControlledBotIDs);
+    };
+    const charID = Number(nextEntry.characterID) || 0;
+    if (charID && !isCapacityRelocation(nextEntry) && !activeByCharacter.has(charID)) {
+      activeByCharacter.add(charID);
+      activeEntries.push(nextEntry);
+      if (isColonySetupEntry(nextEntry)) activeColonySetups += 1;
+      if (humanControlledBotIDs.has(charID)) controlledActive.add(charID);
+      if (isActivelyProductiveWorkEntry(nextEntry) && nextEntry.corporationID > 0) {
+        let set = productiveByCorp.get(nextEntry.corporationID);
+        if (!set) {
+          set = new Set();
+          productiveByCorp.set(nextEntry.corporationID, set);
+        }
+        set.add(charID);
+      }
+      capacityLimit = computeCapacityLimit();
+    }
+  };
+  if (activeBudget) {
+    return (async () => {
+      for (const entry of paused) {
+        if (resumed >= maxResumes || attempts >= maxAttempts) break;
+        await activeBudget.checkpoint();
+        tryResumeEntry(entry);
+      }
+      return {
+        active: activeEntries.length,
+        limit: getMaxConcurrentWork(),
+        resumed,
+        attempts,
+        queued: Math.max(0, initialPaused.length - resumed),
+      };
+    })();
+  }
+  for (const entry of paused) {
+    if (resumed >= maxResumes || attempts >= maxAttempts) break;
+    tryResumeEntry(entry);
   }
   return {
     active: activeEntries.length,
     limit: getMaxConcurrentWork(),
     resumed,
     attempts,
-    queued: listCapacityPausedWork().length,
+    queued: Math.max(0, initialPaused.length - resumed),
   };
 }
 
@@ -1401,6 +1618,19 @@ function upgradeCoolingDown(operation, now = Date.now()) {
   if (marketCapacityRetryAtMs > 0) return marketCapacityRetryAtMs > now;
   const deferredRetryAtMs = Number(operation.deferredUpgrade && operation.deferredUpgrade.retryAfterAtMs) || 0;
   if (deferredRetryAtMs > 0) return deferredRetryAtMs > now;
+  if (operation.kind === "upgrade" && operation.status === "completed" &&
+      operation.replenishOnly === true && Number(operation.spent) === 0) {
+    const lastHistoryMsg = Array.isArray(operation.history) && operation.history.length
+      ? operation.history[operation.history.length - 1]?.message
+      : "";
+    const note = String(operation.lastAction || operation.summary || operation.note || lastHistoryMsg || "");
+    if (note.includes("(0 modules newly fitted)")) {
+      const completedAt = Date.parse(operation.completedAt || operation.updatedAt || "");
+      if (Number.isFinite(completedAt) && completedAt <= now && now - completedAt < 5 * 60_000) {
+        return true;
+      }
+    }
+  }
   if (operation.kind !== "upgrade" || operation.status !== "blocked") return false;
   const retryAfterAtMs = Number(operation.retryAfterAtMs) || 0;
   if (retryAfterAtMs > 0) return retryAfterAtMs > now;
@@ -2633,6 +2863,8 @@ async function runDirectorInternal(bots = [], options = {}) {
   let humanControlledBotIDs = null;
   let activeWorkEntries = null;
   let capacityState;
+  let capacityPausedWork = null;
+  let capacityEntriesForResume = null;
   if (summary.enabled && !skipGlobalMaintenance) {
     const operations = require("./playerBotOperationRuntime");
     try {
@@ -2648,6 +2880,7 @@ async function runDirectorInternal(bots = [], options = {}) {
         `[PlayerBots] Legacy PI export recovery failed safely: ${String(error && error.message || error).slice(0, 240)}.`,
       );
     }
+    await budget.checkpoint();
     const purchaseRecovery = operations.reconcilePendingUpgradePurchases();
     const recoveredPurchases = {
       confirmed: Number(purchaseRecovery.confirmedPurchases || 0),
@@ -2659,12 +2892,14 @@ async function runDirectorInternal(bots = [], options = {}) {
         `[PlayerBots] Reconciled uncertain ship-upgrade purchases: confirmed=${recoveredPurchases.confirmed}, refunded=${recoveredPurchases.refunded}, safely-retried-no-effect=${recoveredPurchases.noEffect}.`,
       );
     }
+    await budget.checkpoint();
     const releasedUpgradeWaiters = operations.deferUnavailableUpgradeWaiters();
     if (releasedUpgradeWaiters > 0) {
       require("../../utils/logger").info(
         `[PlayerBots] Released ${releasedUpgradeWaiters} unavailable ship-upgrade waits so those bots can resume productive work.`,
       );
     }
+    await budget.checkpoint();
     if (flushCycles && typeof flushCycles.reconcileCompletedDoneCycles === "function") {
       const repairedCycles = flushCycles.reconcileCompletedDoneCycles();
       if (Number(repairedCycles && repairedCycles.repaired) > 0) {
@@ -2684,21 +2919,23 @@ async function runDirectorInternal(bots = [], options = {}) {
     // Keep the hard system cap in force during the lightweight idle-roster
     // assignment pass, but do not run market lookups/retargeting for every
     // existing upgrade package on each coalesced think batch.
-    const upgradeMarket = enforceUpgradeMarketArrivalLimit({ skipRetarget: true });
+    const upgradeMarket = await enforceUpgradeMarketArrivalLimit({ skipRetarget: true, roster: allRosterBots, humanControlledBotIDs }, budget);
     if (upgradeMarket.queued > 0) activeWorkEntries = listActiveWorkEntries();
     const capacityEntries = getCapacityWorkEntries(activeWorkEntries);
     const capacityTarget = getCapacityTarget(capacityEntries, humanCorporations, humanControlledBotIDs);
+    capacityPausedWork = listCapacityPausedWork();
+    capacityEntriesForResume = capacityEntries;
     capacityState = {
         active: capacityEntries.length,
         limit: capacityTarget.limit,
         perSystemLimit: BOT_CAPACITY.getMaxAutonomousBotsPerSystem(),
         assignmentLimit: capacityTarget.limit,
-        queued: listCapacityPausedWork().length,
+        queued: capacityPausedWork.length,
         paused: 0,
         upgradeTripsQueued: upgradeMarket.queued,
       };
   } else {
-    capacityState = enforceConcurrentWorkLimit();
+    capacityState = await enforceConcurrentWorkLimit({ roster: allRosterBots }, budget);
   }
   await budget.checkpoint();
   summary.active = capacityState.active;
@@ -2720,7 +2957,15 @@ async function runDirectorInternal(bots = [], options = {}) {
   } catch (error) {
     summary.jitaOrdersCancelled = 0;
   }
-  const resumedCapacityWork = resumeCapacityQueuedWork({ maxResumes: MAX_CAPACITY_RESUMES_PER_PASS });
+  const resumedCapacityWork = await resumeCapacityQueuedWork({
+    maxResumes: MAX_CAPACITY_RESUMES_PER_PASS,
+    budget,
+    pausedWork: capacityPausedWork || (capacityState && capacityState.queued === 0 ? [] : undefined),
+    bots: allRosterBots,
+    ...(humanCorporations ? { humanCorporations } : {}),
+    ...(humanControlledBotIDs ? { humanControlledBotIDs } : {}),
+    ...(capacityEntriesForResume ? { activeEntries: capacityEntriesForResume } : {}),
+  });
   if (resumedCapacityWork.resumed > 0) activeWorkEntries = listActiveWorkEntries();
   await budget.checkpoint();
   summary.active = resumedCapacityWork.active;
@@ -2764,6 +3009,7 @@ async function runDirectorInternal(bots = [], options = {}) {
   let activeAgentMissions = activeWorkEntries.reduce((count, entry) => count + Number(entry.work?.kind === "agent-mission" &&
     (missionIsLive(entry.work.missionSystemID) || missionIsLive(BOT_CAPACITY.getBotSystemID(entry.work)))), 0);
   if (!skipGlobalMaintenance) {
+    budget.switchStage("global-world-upkeep");
     try {
       const mobilization = await require("./playerBotWarMobilizationRuntime")
         .processFirstWarMobilization({ humanControlledBotIDs });
@@ -2798,11 +3044,12 @@ async function runDirectorInternal(bots = [], options = {}) {
       require("../../utils/logger").debug(`[PlayerBots] Presence note skipped: ${error.message}`);
     }
     try {
-      const history = await require("./playerBotOperationRuntime").pruneOperationHistory();
+      const history = await budget.waitFor("operation-history", () => require("./playerBotOperationRuntime").pruneOperationHistory());
       if (history.removed) summary.operationHistoryPruned = history.removed;
     } catch (error) {
       require("../../utils/logger").warn(`[PlayerBots] Operation history upkeep will retry: ${error.message}`);
     }
+    await budget.checkpoint();
     const siteUpkeep = require("./playerBotSiteUpkeepRuntime").runSiteUpkeepPass();
     if (siteUpkeep.purged) summary.universeSitesPruned = siteUpkeep.purged;
     if (siteUpkeep.error) {
@@ -2846,6 +3093,7 @@ async function runDirectorInternal(bots = [], options = {}) {
       if (claimPass.dropped) require("./playerBotFeatureLog").note("sov-claims", "dropped", `${claimPass.dropped} system(s)`);
       require("./playerBotFeatureLog").maybeSummarize();
       if (claimPass.dropped) summary.territoryClaimsDropped = claimPass.dropped;
+      await budget.checkpoint();
       // Sovereignty alliances link their systems with Ansiblex bridges
       // (once every 30 minutes; playerBotAnsiblexRuntime).
       try {
@@ -2858,12 +3106,15 @@ async function runDirectorInternal(bots = [], options = {}) {
         }
         await require("./playerBotAnsiblexRuntime").tick([...alliances]);
       } catch (_) { /* next pass */ }
+      await budget.checkpoint();
       // The optional corporation stimulus (off unless an amount is set).
       try { await require("./playerBotCorpStimulusRuntime").tick(); } catch (_) { /* paid next pass */ }
+      await budget.checkpoint();
       // Bought and built Sovereignty Hubs go to a corporation freighter.
       try { require("./playerBotSovHubRuntime").dispatch(); } catch (error) {
         require("../../utils/logger").warn(`[PlayerBots] Sovereignty Hub dispatch skipped: ${String(error && error.message || error).slice(0, 160)}.`);
       }
+      await budget.checkpoint();
       const territoryWar = await territory.declareTerritoryWars(allRosterBots, { humanControlledBotIDs });
       if (territoryWar.declared) {
         summary.territoryWarsDeclared = 1;
@@ -2987,11 +3238,15 @@ async function runDirectorInternal(bots = [], options = {}) {
     };
   }).filter(Boolean).sort((left, right) => Number(left.hasActiveSlot) - Number(right.hasActiveSlot) ||
     left.lastAssignedAt - right.lastAssignedAt);
-  const capsuleRecoveryBatch = processCapsuleRecoveryCandidates(capsuleCandidates, {
+  const capsuleRecoveryBatch = await processCapsuleRecoveryCandidates(capsuleCandidates, {
     maximumStarts: MAX_CAPSULE_RECOVERIES_PER_PASS,
+    budget,
     canStart: (candidate) => candidate.hasActiveSlot || summary.active < capacityState.assignmentLimit,
     startRecovery: (candidate) => {
-      const recovery = operationRuntime.startCapsuleRecovery(candidate.bot.characterName, { autonomous: true });
+      const recovery = operationRuntime.startCapsuleRecovery(candidate.bot.characterName, {
+        autonomous: true,
+        planMarketStation: (targetBot, targetRung) => planDirectorUpgradeStation(targetBot, targetRung, operationRuntime),
+      });
       // Recovery has to wait: the capsule still leaves space.
       if ((!recovery || recovery.success !== true) && typeof operationRuntime.shelterCapsule === "function") {
         try { if (operationRuntime.shelterCapsule(candidate.bot).success) summary.capsulesSheltered = (summary.capsulesSheltered || 0) + 1; } catch (_) { /* next pass */ }
@@ -3019,6 +3274,7 @@ async function runDirectorInternal(bots = [], options = {}) {
   summary.strandedDocked = 0;
   for (const bot of bots) {
     if (summary.strandedDocked >= MAX_CAPSULE_RECOVERIES_PER_PASS) break;
+    await budget.checkpoint();
     if (!bot || bot.status === "paused" || bot.autonomyPaused === true || isBusy(bot.characterID)) continue;
     if (humanControlledBotIDs.has(Number(bot.characterID))) continue;
     if (operationRuntime.hasActiveOperation(bot.characterID)) continue;
@@ -3367,7 +3623,7 @@ async function runDirectorInternal(bots = [], options = {}) {
     }
     if (!assignment && headquartersWorkCanStart && structureRuntime.isMissingCorporationHeadquarters?.(bot)) { skipped(bot, "waiting for corporation headquarters work"); continue; }
     if (!humanControlled && ["security", "piracy", "sovereignty"].includes(bot.specialty)) {
-      await maybeRearmDockedBot(bot, now);
+      await budget.waitFor("rearm", () => maybeRearmDockedBot(bot, now));
     }
     const liveMission = missionIsLive(BOT_CAPACITY.getBotSystemID(bot));
     if (!assignment && !humanControlled && !overSystemLimit &&
@@ -3447,6 +3703,7 @@ async function runDirectorInternal(bots = [], options = {}) {
         (Number(miningIncomingBySystem.get(jitaSystemID)) || 0);
       const limit = marketArrivalLimit(jitaSystemID, autonomousSystemLimit);
       const allowJita = humanControlled || jitaSystemID === systemID || canReserveSystemArrival(residents, arrivals, limit);
+      await budget.checkpoint();
       const colonyRuntime = require("./playerBotColonyRuntime");
       colonyPlan = colonyRuntime.planAutonomousColony(bot, {
         systemID, maxHops: colonySearchHops, allowJita,
@@ -3464,6 +3721,7 @@ async function runDirectorInternal(bots = [], options = {}) {
       // before the next one (the wide search is costly).
       const wideMissAt = Number(colonyWideMisses.get(Number(bot.characterID))) || 0;
       if (!colonyPlan && widerHops > colonySearchHops && now - wideMissAt > colonyWideRetryMs()) {
+        await budget.checkpoint();
         colonyPlan = colonyRuntime.planAutonomousColony(bot, {
           systemID, maxHops: widerHops, allowJita,
           coverageBySystem: colonyCoverageBySystem, reservations: colonyReservations,
@@ -3565,6 +3823,7 @@ async function runDirectorInternal(bots = [], options = {}) {
       }
     }
     const postCapacitySystemCount = (overSystemLimit || !assignment) && residentOverLimit ? residentCount : 0;
+    if (postCapacitySystemCount > 0) await budget.checkpoint();
     const desiredAssignment = choosePostCapacityAssignment(
       assignment,
       postCapacitySystemCount,
@@ -3622,7 +3881,7 @@ async function runDirectorInternal(bots = [], options = {}) {
     }
     assignmentAttempts += 1;
     if (["combat", "agent-mission", "sovereignty"].includes(assignment.kind)) {
-      await maybeRearmDockedBot(bot, now);
+      await budget.waitFor("rearm", () => maybeRearmDockedBot(bot, now));
     }
     let result = assignment.kind === "order-courier"
       ? require("./playerBotOperationRuntime").startFulfill(bot.characterName, assignment.order)
@@ -3751,7 +4010,7 @@ async function runDirectorInternal(bots = [], options = {}) {
       });
     // GM outfitting is asynchronous (it charges the wallet).
     if (assignment.kind === "gm-outfit") {
-      try { result = await require("./playerBotGmOutfitRuntime").outfit(bot, assignment.plan); } catch (error) {
+      try { result = await budget.waitFor("gm-outfit", () => require("./playerBotGmOutfitRuntime").outfit(bot, assignment.plan)); } catch (error) {
         result = { success: false, message: `GM outfitting failed: ${String(error && error.message || error).slice(0, 160)}` };
       }
     }
@@ -4081,6 +4340,7 @@ module.exports = {
     enforceConcurrentWorkLimit,
     isColonySetupEntry, countActiveColonySetups, selectExcessColonySetups, canStartWorkFromCurrentLocation,
     getMaxConcurrentWork, queueDirectorRun, courierPays, isBusy, resumeCapacityQueuedWork,
+    planDirectorUpgradeStation, MAX_CAPSULE_RECOVERIES_PER_PASS,
     processCapsuleRecoveryCandidates, shouldResetLegacyWarSpecialtyCooldown,
     shouldResetStaleNoWorkCooldown, isCombatOpportunityUnavailable,
     chooseCombatOpportunityFallback, chooseIndustryReviewFallback,
@@ -4091,6 +4351,7 @@ module.exports = {
   formatPlayerOrders,
   countProductiveBots,
   enforceConcurrentWorkLimit,
+  planDirectorUpgradeStation,
   ensureMinimumProductiveWork,
   getMaxConcurrentWork,
   isBusy,

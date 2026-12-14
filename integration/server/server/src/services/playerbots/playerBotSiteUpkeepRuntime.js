@@ -26,8 +26,8 @@ const MAX_PURGED_PER_PASS = 500;
 // pass purges a few at a time and stops after this long. Purging 500 in one
 // call held the server for close to a minute after a restart, long enough to
 // lose its database lease.
-const PURGE_CHUNK = 5;
-const PASS_BUDGET_MS = 250;
+const PURGE_CHUNK = 2;
+const PASS_BUDGET_MS = 40;
 let backlog = false;
 
 const lastLoadedAtBySystem = new Map();
@@ -159,6 +159,8 @@ function getStats() {
 module.exports = {
   PRUNED_ORIGIN,
   UNLOADED_GRACE_MS,
+  PURGE_CHUNK,
+  PASS_BUDGET_MS,
   enabled,
   getStats,
   runSiteUpkeepPass,

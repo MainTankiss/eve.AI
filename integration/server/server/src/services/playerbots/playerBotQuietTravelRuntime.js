@@ -22,6 +22,17 @@
 const worldData = require("../../space/worldData");
 
 const DEFAULTS = Object.freeze({ secondsPerJump: 45, bufferJumps: 3, recheckMs: 30_000 });
+const QUIET_IDLE_RECHECK_MS = 180_000;
+const QUIET_JUMP_MAX_SLEEP_MS = 10 * 60_000;
+
+function quietRecheckDelayMs(quietEntry, players, nowMs) {
+  const remainingMs = Math.max(1_000, Math.trunc(Number(quietEntry && quietEntry.arriveAtMs) - nowMs));
+  if (quietEntry && quietEntry.jump === true) {
+    return Math.min(QUIET_JUMP_MAX_SLEEP_MS, remainingMs);
+  }
+  const recheckMs = !players || players.size === 0 ? QUIET_IDLE_RECHECK_MS : DEFAULTS.recheckMs;
+  return Math.min(recheckMs, remainingMs);
+}
 
 function enabled() {
   return String(process.env.EVEJS_PLAYER_BOTS_QUIET_TRAVEL || "1").trim() !== "0";
@@ -309,6 +320,49 @@ function planJumpTrip(session, currentID, destinationID, corporationID, characte
   return { systemID: destinationID, dockableID, hops: 1, jump: true, bridged, arriveAtMs: nowMs + JUMP_TRIP_MS, path: [currentID, destinationID] };
 }
 
+function resolveOperationsDep(deps) {
+  try {
+    if (deps && typeof deps.operations === "function") return deps.operations();
+    if (deps && deps.operations && typeof deps.operations === "object") return deps.operations;
+    return require("./playerBotOperationRuntime");
+  } catch (_) {
+    return null;
+  }
+}
+
+function isOrphanedOperationRoute(bot, task, deps) {
+  const ops = resolveOperationsDep(deps);
+  if (!ops) return false;
+  const reader = typeof ops.peekOperation === "function" ? ops.peekOperation : ops.getOperation;
+  if (typeof reader !== "function") return false;
+  let activeOp = null;
+  try {
+    activeOp = reader(positiveID(bot && bot.characterID));
+  } catch (_) {
+    return false;
+  }
+  if (!activeOp || typeof activeOp !== "object") return false;
+  const taskID = task && task.taskID !== undefined && task.taskID !== null ? String(task.taskID) : "";
+  const payloadOpID = task && task.payload && task.payload.operationID !== undefined && task.payload.operationID !== null
+    ? String(task.payload.operationID)
+    : "";
+  const opStatus = activeOp.status;
+  const opActive = opStatus === "active" || opStatus === "holding" || opStatus === undefined;
+  if (!opActive) {
+    return Boolean(payloadOpID && String(activeOp.operationID || "") === payloadOpID);
+  }
+  const opRouteID = activeOp.routeTaskID !== undefined && activeOp.routeTaskID !== null
+    ? String(activeOp.routeTaskID)
+    : "";
+  if (taskID) {
+    return !opRouteID || opRouteID !== taskID;
+  }
+  if (payloadOpID) {
+    return !opRouteID;
+  }
+  return false;
+}
+
 // One navigation step. Returns null to let the live route handle it, or a
 // result in advanceSystemRoute's shape (always deferred: the live route
 // undocks the bot at the end and completes the task itself).
@@ -331,7 +385,7 @@ function step(bot, task, deps = {}) {
         message: `${bot.characterName} will fly the rest of the route: a player is nearby.` };
     }
     if (nowMs < Number(quiet.arriveAtMs)) {
-      return { success: true, deferred: true, delayMs: Math.min(DEFAULTS.recheckMs, Number(quiet.arriveAtMs) - nowMs),
+      return { success: true, deferred: true, delayMs: quietRecheckDelayMs(quiet, players, nowMs),
         progress: { quiet, stage: "quiet-transit" },
         message: `${bot.characterName} is travelling to system ${quiet.systemID} (${quiet.hops} jumps, no players on the route).` };
     }
@@ -362,6 +416,17 @@ function step(bot, task, deps = {}) {
         message: `${bot.characterName} is already docked in system ${destinationID}.` };
     }
     return null;
+  }
+  // Never teleport a ship out of space for a stale/orphaned cross-system route
+  // task whose owning operation has moved on (e.g. an in-system station hop).
+  if (!docked && isOrphanedOperationRoute(bot, task, deps)) {
+    return {
+      success: true,
+      completed: true,
+      cancelled: true,
+      result: { destinationSystemID: currentID, systemIDs: [currentID], hops: 0, orphaned: true },
+      message: `${bot.characterName} aborted stale route ${task.taskID || ""} from space: active operation no longer owns it.`,
+    };
   }
   const corporationID = positiveID(session.corporationID || session.corpid || bot.corporationID);
   const shipTypeID = positiveID(session && session.shipTypeID);
@@ -407,7 +472,7 @@ function step(bot, task, deps = {}) {
     const left = transitions.jumpSessionToDockableLocation(session, hereID);
     if (!left || left.success === false) return null;
   }
-  return { success: true, deferred: true, delayMs: Math.min(DEFAULTS.recheckMs, trip.arriveAtMs - nowMs),
+  return { success: true, deferred: true, delayMs: quietRecheckDelayMs(trip, players, nowMs),
     progress: { quiet: trip, stage: "quiet-transit" },
     message: trip.jump
       ? trip.bridged
@@ -424,4 +489,4 @@ function dronesOut(bot, space) {
   } catch (_) { return false; }
 }
 
-module.exports = { step, planQuietTrip, watchedSystems, playerSystems, enabled, _testing: { dockableIn, neighbours, computeWatched, reset: () => { watchedCache = null; liveCache = null; } } };
+module.exports = { step, planQuietTrip, watchedSystems, playerSystems, enabled, _testing: { dockableIn, neighbours, computeWatched, quietRecheckDelayMs, QUIET_IDLE_RECHECK_MS, QUIET_JUMP_MAX_SLEEP_MS, reset: () => { watchedCache = null; liveCache = null; } } };

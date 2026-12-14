@@ -150,19 +150,26 @@ function corporation(corporationID) {
 // Bot-run corporations: their CEO is a bot.
 function botCorporations(bots) {
   const byID = new Map();
-  const botIDs = new Set(bots.map((bot) => positive(bot.characterID)));
-  for (const bot of bots) {
-    const corporationID = positive(bot.corporationID);
-    if (!corporationID || byID.has(corporationID)) continue;
+  const botByID = new Map();
+  const memberCountByCorp = new Map();
+  for (const bot of Array.isArray(bots) ? bots : []) {
+    if (!bot) continue;
+    const charID = positive(bot.characterID);
+    if (charID) botByID.set(charID, bot);
+    const corpID = positive(bot.corporationID);
+    if (corpID) memberCountByCorp.set(corpID, (memberCountByCorp.get(corpID) || 0) + 1);
+  }
+  for (const [corporationID, members] of memberCountByCorp) {
     const record = corporation(corporationID);
-    if (!record || !botIDs.has(positive(record.ceoID))) continue;
-    const ceo = bots.find((entry) => positive(entry.characterID) === positive(record.ceoID));
+    const ceoID = positive(record && record.ceoID);
+    const ceo = ceoID ? botByID.get(ceoID) : null;
+    if (!record || !ceo) continue;
     byID.set(corporationID, {
       corporationID,
       allianceID: positive(record.allianceID),
       ceo,
-      raceID: positive((readCharacterRecord(positive(record.ceoID)) || {}).raceID),
-      members: bots.filter((entry) => positive(entry.corporationID) === corporationID).length,
+      raceID: positive((readCharacterRecord(ceoID) || {}).raceID),
+      members,
     });
   }
   return byID;
@@ -196,14 +203,28 @@ function nextSciFiName() {
 // Corporations sharing an enemy, without a grudge between them.
 function karmaCoalitions(corps) {
   const enemies = new Map(); // corporationID -> Set of enemy corporations
-  let overview = { grievances: [] };
-  try { overview = deps.grievances().getOverview(); } catch { /* none yet */ }
   const add = (own, enemy) => {
     if (!corps.has(own)) return;
     if (!enemies.has(own)) enemies.set(own, new Set());
     enemies.get(own).add(enemy);
   };
-  for (const row of overview.grievances || []) if (row.hostile || row.atWar) add(row.victim.corporationID, row.aggressor.corporationID);
+  let usedLightweight = false;
+  try {
+    const grievances = deps.grievances();
+    if (grievances && typeof grievances.listHostilePairs === "function") {
+      usedLightweight = true;
+      for (const row of grievances.listHostilePairs() || []) {
+        if (row && (row.hostile || row.atWar)) {
+          add(positive(row.victimCorporationID), positive(row.aggressorCorporationID));
+        }
+      }
+    }
+  } catch { /* none yet */ }
+  if (!usedLightweight) {
+    let overview = { grievances: [] };
+    try { overview = deps.grievances().getOverview(); } catch { /* none yet */ }
+    for (const row of overview.grievances || []) if (row.hostile || row.atWar) add(row.victim.corporationID, row.aggressor.corporationID);
+  }
   try {
     for (const war of deps.wars().listAllWars()) {
       if (war.timeFinished) continue;
@@ -826,6 +847,7 @@ module.exports = {
   runCommand,
   _testing: {
     deps,
+    botCorporations,
     karmaCoalitions,
     populationGroups,
     planAutomatic,

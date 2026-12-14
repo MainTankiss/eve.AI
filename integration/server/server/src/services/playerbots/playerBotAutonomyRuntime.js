@@ -563,6 +563,26 @@ async function handleNavigationJob(job = {}) {
     await scheduleNavigationTask(taskID, Date.now() + FLEET_WAIT_RETRY_MS);
     return { processed: false, reason: "waiting-for-fleet" };
   }
+  if (queuedTask.progress && queuedTask.progress.quiet && queuedTask.progress.quiet.jump !== true &&
+      Number(queuedTask.nextAttemptAtMs) > Date.now()) {
+    try {
+      const qt = require("./playerBotQuietTravelRuntime");
+      const activePlayers = typeof qt.playerSystems === "function" ? qt.playerSystems() : null;
+      if (activePlayers && activePlayers.size > 0 &&
+          Array.isArray(queuedTask.progress.quiet.path) &&
+          queuedTask.progress.quiet.path.some((systemID) => activePlayers.has(Number(systemID)))) {
+        const nowMs = Date.now();
+        const unlocked = typeof setShortRouteAttemptAtMs === "function" && setShortRouteAttemptAtMs(taskID, nowMs);
+        if (!unlocked && typeof repo === "object" && repo && typeof repo.read === "function" && typeof repo.write === "function") {
+          const legacyQueue = repo.read(TABLE, "/_tasks");
+          if (legacyQueue && legacyQueue.success && legacyQueue.data && legacyQueue.data.tasks && legacyQueue.data.tasks[taskID]) {
+            legacyQueue.data.tasks[taskID] = { ...legacyQueue.data.tasks[taskID], nextAttemptAtMs: nowMs };
+            repo.write(TABLE, "/_tasks", legacyQueue.data);
+          }
+        }
+      }
+    } catch (_) { /* optional early-wake unlock */ }
+  }
   const claimOptions = {
     supportedKinds: ["playerbot.space.route"],
     taskID,
@@ -621,6 +641,15 @@ async function handleNavigationJob(job = {}) {
       const completion = typeof tasks.completeTaskDurable === "function"
         ? await tasks.completeTaskDurable(task.taskID, task.leaseToken, completionPayload)
         : tasks.completeTask(task.taskID, task.leaseToken, completionPayload);
+      if (completion && completion.success && typeof hasRunningWork === "function" && typeof wakeIndustryCycleStep === "function") {
+        try {
+          if (hasRunningWork(provider.characterID)) {
+            void Promise.resolve(wakeIndustryCycleStep(provider.characterID, {
+              immediate: typeof urgentPilot === "function" ? urgentPilot(provider.characterID) : false,
+            })).catch(() => {});
+          }
+        } catch (_) { /* optional wake in minimal mocks */ }
+      }
       return { processed: completion.success, completed: completion.success, taskID };
     }
     const isGateTrafficControl = Boolean(result.progress && result.progress.stage === "gate-traffic-control");
@@ -654,6 +683,13 @@ async function handleNavigationJob(job = {}) {
       : tasks.failTask(task.taskID, task.leaseToken, error);
     if (failure.success && failure.task && failure.task.status === "queued") {
       await scheduleNavigationTask(taskID, Date.now() + NAVIGATION_RETRY_DELAY_MS);
+    } else if (failure && failure.task && failure.task.status === "failed" &&
+        typeof hasRunningWork === "function" && typeof wakeIndustryCycleStep === "function") {
+      try {
+        if (hasRunningWork(provider.characterID)) {
+          void Promise.resolve(wakeIndustryCycleStep(provider.characterID)).catch(() => {});
+        }
+      } catch (_) { /* optional wake in minimal mocks */ }
     }
     const log = require("../../utils/logger");
     log.warn(
@@ -1289,9 +1325,24 @@ async function runAutonomyCycle(options = {}) {
   }
   mark("task-leases");
   const maintenanceBots = addonChunk ? globalBots : bots;
-  const enqueued = typeof tasks.requestExtractorMaintenanceBatchDurable === "function"
-    ? await tasks.requestExtractorMaintenanceBatchDurable(maintenanceBots)
-    : tasks.requestExtractorMaintenanceBatch(maintenanceBots);
+  let sharedColonyScan = null;
+  if (typeof planetaryExportRuntime.scanColoniesForCharactersCooperative === "function") {
+    try {
+      sharedColonyScan = await planetaryExportRuntime.scanColoniesForCharactersCooperative(
+        maintenanceBots.length ? maintenanceBots : globalBots,
+      );
+    } catch (_) {
+      sharedColonyScan = null;
+    }
+  }
+  const extractorBots = sharedColonyScan && sharedColonyScan.available === true
+    ? maintenanceBots.filter((bot) => sharedColonyScan.colonyOwnerIDs.has(Number(bot && bot.characterID)))
+    : maintenanceBots;
+  const enqueued = !extractorBots.length
+    ? { colonyCount: 0, coloniesByCharacter: {}, tasks: [] }
+    : (typeof tasks.requestExtractorMaintenanceBatchDurable === "function"
+      ? await tasks.requestExtractorMaintenanceBatchDurable(extractorBots)
+      : tasks.requestExtractorMaintenanceBatch(extractorBots));
   piSummary.colonyCount = enqueued.colonyCount;
   piSummary.tasksQueued = enqueued.tasks.filter((entry) => entry.created).length;
   const botsByID = new Map((maintenanceBots.length ? maintenanceBots : bots)
@@ -1363,8 +1414,18 @@ async function runAutonomyCycle(options = {}) {
   mark("extractor-restarts");
   try {
     if (globalBots.length) {
-      const reconciliation = planetaryExportRuntime.reconcileAutoExportPolicies(globalBots);
-      planetaryExportSummary.policiesReconciled = reconciliation.added;
+      const scanMatchesGlobal = Boolean(
+        sharedColonyScan &&
+        sharedColonyScan.available === true &&
+        (maintenanceBots === globalBots || maintenanceBots.length === globalBots.length),
+      );
+      const reconcileOptions = scanMatchesGlobal
+        ? { commandColoniesByCharacter: sharedColonyScan.commandColoniesByCharacter }
+        : (enqueued && enqueued.coloniesByCharacter ? { coloniesByCharacter: enqueued.coloniesByCharacter } : {});
+      const reconciliation = typeof planetaryExportRuntime.reconcileAutoExportPoliciesDurable === "function"
+        ? await planetaryExportRuntime.reconcileAutoExportPoliciesDurable(globalBots, reconcileOptions)
+        : planetaryExportRuntime.reconcileAutoExportPolicies(globalBots, reconcileOptions);
+      planetaryExportSummary.policiesReconciled = Number(reconciliation && reconciliation.added) || 0;
     }
     const exportCycle = await planetaryExportRuntime.scheduleAutoExportTasks(
       bots,

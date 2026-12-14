@@ -205,16 +205,18 @@ function buildCombatFitSnapshot(bot, entity, state = {}) {
     const type = require("../inventory/itemTypeRegistry").resolveItemByTypeID(Number(typeID)) || {};
     return total + Math.max(0, Number(type.volume) || 0) * Math.max(0, Number(count) || 0);
   }, 0);
-  const requiredDroneBandwidth = [...requiredDroneTypes].reduce((total, [typeID, count]) =>
-    total + Math.max(0, Number(fitting.getTypeAttributeValue(typeID, "droneBandwidthUsed", "droneBandwidth")) || 0) * Math.max(0, Number(count) || 0), 0);
+  const requiredDroneBandwidths = [...requiredDroneTypes]
+    .filter(([, count]) => Number(count || 0) > 0)
+    .map(([typeID]) => Math.max(0, Number(fitting.getTypeAttributeValue(typeID, "droneBandwidthUsed", "droneBandwidth")) || 0))
+    .filter((bw) => bw > 0);
+  const minSingleDroneBw = requiredDroneBandwidths.length ? Math.min(...requiredDroneBandwidths) : 0;
   const droneCounts = new Map();
   for (const drone of availableDrones) droneCounts.set(Number(drone.typeID), (droneCounts.get(Number(drone.typeID)) || 0) + itemUnits(drone));
   const droneSetReady = [...requiredDroneTypes].every(([typeID, count]) => (droneCounts.get(Number(typeID)) || 0) >= Number(count));
   fit.droneSetReady = droneSetReady;
   fit.requiredDrones = [...requiredDroneTypes.values()].reduce((total, count) => total + Number(count || 0), 0);
   fit.droneCapacityReady = (!requiredDroneVolume || droneCapacity >= requiredDroneVolume) &&
-    (!requiredDroneBandwidth || availableBandwidth >= requiredDroneBandwidth) &&
-    (!fit.requiredDrones || maxActiveDrones >= fit.requiredDrones);
+    (!fit.requiredDrones || (maxActiveDrones >= 1 && (!minSingleDroneBw || availableBandwidth >= minSingleDroneBw)));
   fit.ready = fit.droneSetReady && fit.droneCapacityReady && fit.ammunitionReady && fit.capacitorStable &&
     (fit.droneAttackRange > 0 || fit.weaponRange > 0) && fit.droneControlRange > 0 && Object.keys(resistances).length === 4;
   fit.readinessProblems = [];

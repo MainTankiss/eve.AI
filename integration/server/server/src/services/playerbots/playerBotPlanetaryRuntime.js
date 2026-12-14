@@ -350,18 +350,205 @@ function addMissingPolicies(policies, colonyTargets, now = new Date().toISOStrin
   return added;
 }
 
-function reconcileAutoExportPolicies(bots = []) {
-  const policies = readPolicies();
-  const targets = [];
+const COLONY_SCAN_YIELD_INTERVAL = 40;
+
+function yieldPlanetaryTurn() {
+  if (typeof setImmediate === "function") {
+    return new Promise((resolve) => setImmediate(resolve));
+  }
+  return new Promise((resolve) => setTimeout(resolve, 0));
+}
+
+function hasDurablePlanetaryFlush() {
+  if (repo && typeof repo.flushTableDurable === "function") return true;
+  if (repo && repo.domain === "service:playerbots") {
+    try {
+      const persistenceWorker = require("../../gameStore/persistenceWorker");
+      const gameStore = require("../../gameStore");
+      return Boolean(
+        persistenceWorker &&
+        typeof persistenceWorker.isEnabled === "function" &&
+        persistenceWorker.isEnabled() === true &&
+        gameStore &&
+        typeof gameStore.flushTableDurable === "function",
+      );
+    } catch (_) {
+      return false;
+    }
+  }
+  return false;
+}
+
+function readRawColoniesByKey() {
+  try {
+    const planetTable = (planetRuntime && planetRuntime.TABLE_NAME) || "planetRuntime";
+    const gameStore = require("../../gameStore");
+    if (gameStore && typeof gameStore.read === "function") {
+      const res = gameStore.read(planetTable, "/coloniesByKey");
+      if (res && res.success && res.data && typeof res.data === "object") {
+        return res.data;
+      }
+    }
+  } catch (_) {
+    // Fall back to planetRuntime.listColoniesForCharacter when gameStore is mocked/absent.
+  }
+  return null;
+}
+
+function collectOwnerIDSet(bots) {
+  const owners = new Set();
   for (const bot of Array.isArray(bots) ? bots : []) {
     const characterID = normalizeID(bot && bot.characterID);
-    if (!characterID) continue;
-    for (const colony of planetRuntime.listColoniesForCharacter(characterID) || []) {
-      if (findCommandPin(colony)) targets.push({ characterID, planetID: colony.planetID });
+    if (characterID) owners.add(characterID);
+  }
+  return owners;
+}
+
+function scanColoniesForCharactersSync(bots = []) {
+  const owners = collectOwnerIDSet(bots);
+  const commandColoniesByCharacter = new Map();
+  const colonyOwnerIDs = new Set();
+  if (!owners.size) {
+    return { available: true, colonyOwnerIDs, commandColoniesByCharacter, coloniesScanned: 0 };
+  }
+  const rawColonies = readRawColoniesByKey();
+  if (!rawColonies) {
+    return { available: false, colonyOwnerIDs, commandColoniesByCharacter, coloniesScanned: 0 };
+  }
+  let coloniesScanned = 0;
+  for (const colony of Object.values(rawColonies)) {
+    coloniesScanned += 1;
+    const ownerID = normalizeID(colony && colony.ownerID);
+    if (!ownerID || !owners.has(ownerID)) continue;
+    colonyOwnerIDs.add(ownerID);
+    const planetID = normalizeID(colony && colony.planetID);
+    if (!planetID || !findCommandPin(colony)) continue;
+    let list = commandColoniesByCharacter.get(ownerID);
+    if (!list) {
+      list = [];
+      commandColoniesByCharacter.set(ownerID, list);
+    }
+    list.push(planetID);
+  }
+  return { available: true, colonyOwnerIDs, commandColoniesByCharacter, coloniesScanned };
+}
+
+async function scanColoniesForCharactersCooperative(bots = [], options = {}) {
+  const owners = collectOwnerIDSet(bots);
+  const commandColoniesByCharacter = new Map();
+  const colonyOwnerIDs = new Set();
+  const yieldEvery = Math.max(1, Math.trunc(Number(options.yieldEvery) || COLONY_SCAN_YIELD_INTERVAL));
+  if (!owners.size) {
+    return { available: true, colonyOwnerIDs, commandColoniesByCharacter, coloniesScanned: 0, yields: 0 };
+  }
+  const rawColonies = readRawColoniesByKey();
+  if (!rawColonies) {
+    return { available: false, colonyOwnerIDs, commandColoniesByCharacter, coloniesScanned: 0, yields: 0 };
+  }
+  const entries = Object.values(rawColonies);
+  let yields = 0;
+  for (let i = 0; i < entries.length; i += 1) {
+    if (i > 0 && i % yieldEvery === 0) {
+      await yieldPlanetaryTurn();
+      yields += 1;
+    }
+    const colony = entries[i];
+    const ownerID = normalizeID(colony && colony.ownerID);
+    if (!ownerID || !owners.has(ownerID)) continue;
+    colonyOwnerIDs.add(ownerID);
+    const planetID = normalizeID(colony && colony.planetID);
+    if (!planetID || !findCommandPin(colony)) continue;
+    let list = commandColoniesByCharacter.get(ownerID);
+    if (!list) {
+      list = [];
+      commandColoniesByCharacter.set(ownerID, list);
+    }
+    list.push(planetID);
+  }
+  return { available: true, colonyOwnerIDs, commandColoniesByCharacter, coloniesScanned: entries.length, yields };
+}
+
+function targetsFromCommandColoniesMap(commandColoniesByCharacter) {
+  const targets = [];
+  for (const [characterID, planetIDs] of commandColoniesByCharacter) {
+    for (const planetID of Array.isArray(planetIDs) ? planetIDs : []) {
+      const normalizedPlanetID = normalizeID(planetID);
+      if (normalizedPlanetID) targets.push({ characterID: normalizeID(characterID), planetID: normalizedPlanetID });
+    }
+  }
+  return targets;
+}
+
+async function reconcileAutoExportPoliciesDurable(bots = [], options = {}) {
+  const policies = readPolicies();
+  let targets = [];
+  const preScannedMap = options instanceof Map
+    ? options
+    : (options && options.commandColoniesByCharacter instanceof Map ? options.commandColoniesByCharacter : null);
+  if (preScannedMap) {
+    targets = targetsFromCommandColoniesMap(preScannedMap);
+  } else {
+    const scan = await scanColoniesForCharactersCooperative(bots, options);
+    if (scan.available) {
+      targets = targetsFromCommandColoniesMap(scan.commandColoniesByCharacter);
+    } else {
+      const countMap = options && options.coloniesByCharacter && typeof options.coloniesByCharacter === "object"
+        ? options.coloniesByCharacter
+        : null;
+      const list = Array.isArray(bots) ? bots : [];
+      for (let i = 0; i < list.length; i += 1) {
+        if (i > 0 && i % COLONY_SCAN_YIELD_INTERVAL === 0) await yieldPlanetaryTurn();
+        const characterID = normalizeID(list[i] && list[i].characterID);
+        if (!characterID) continue;
+        if (countMap && !(Number(countMap[characterID]) > 0)) continue;
+        for (const colony of planetRuntime.listColoniesForCharacter(characterID) || []) {
+          if (findCommandPin(colony)) targets.push({ characterID, planetID: colony.planetID });
+        }
+      }
     }
   }
   const added = addMissingPolicies(policies, targets);
-  if (added) savePolicies(policies);
+  if (added) {
+    await writeObjectDurable(POLICY_PATH, policies, "PLAYERBOT_PI_EXPORT_POLICY_WRITE_FAILED");
+  }
+  return { added, enabled: Object.values(policies).filter((policy) => policy && policy.enabled === true).length };
+}
+
+function reconcileAutoExportPolicies(bots = [], options = {}) {
+  const policies = readPolicies();
+  let targets = [];
+  const preScannedMap = options instanceof Map
+    ? options
+    : (options && options.commandColoniesByCharacter instanceof Map ? options.commandColoniesByCharacter : null);
+  if (preScannedMap) {
+    targets = targetsFromCommandColoniesMap(preScannedMap);
+  } else {
+    const scan = scanColoniesForCharactersSync(bots);
+    if (scan.available) {
+      targets = targetsFromCommandColoniesMap(scan.commandColoniesByCharacter);
+    } else {
+      const countMap = options && options.coloniesByCharacter && typeof options.coloniesByCharacter === "object"
+        ? options.coloniesByCharacter
+        : null;
+      for (const bot of Array.isArray(bots) ? bots : []) {
+        const characterID = normalizeID(bot && bot.characterID);
+        if (!characterID) continue;
+        if (countMap && !(Number(countMap[characterID]) > 0)) continue;
+        for (const colony of planetRuntime.listColoniesForCharacter(characterID) || []) {
+          if (findCommandPin(colony)) targets.push({ characterID, planetID: colony.planetID });
+        }
+      }
+    }
+  }
+  const added = addMissingPolicies(policies, targets);
+  if (added) {
+    if (options && options.sync !== true && hasDurablePlanetaryFlush()) {
+      writeObject(POLICY_PATH, policies, "PLAYERBOT_PI_EXPORT_POLICY_WRITE_FAILED", { flush: false });
+      void flushPlanetaryTableDurable("PLAYERBOT_PI_EXPORT_POLICY_WRITE_FAILED").catch(() => {});
+    } else {
+      savePolicies(policies);
+    }
+  }
   return { added, enabled: Object.values(policies).filter((policy) => policy && policy.enabled === true).length };
 }
 
@@ -627,6 +814,8 @@ module.exports = {
   latestLaunch,
   listActiveAutoExportPolicies,
   reconcileAutoExportPolicies,
+  reconcileAutoExportPoliciesDurable,
+  scanColoniesForCharactersCooperative,
   scheduleAutoExportTasks,
   setAutoExportPolicy,
   _testing: { addMissingPolicies, selectCommodities },

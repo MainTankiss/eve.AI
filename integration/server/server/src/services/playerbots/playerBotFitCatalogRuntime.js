@@ -630,12 +630,47 @@ function hasMarketSellOffer(eco, typeID) {
 // Downgrade unseeded T2/Faction/Deadspace/Officer/Meta catalog modules and
 // drones to their stocked T1 equivalent when playerBotEconomyRuntime.listSellOffers
 // is available and confirms the original has 0 offers while T1 has stock.
+const SEEDED_MODULE_CACHE_TTL_MS = 5 * 60_000;
+const SEEDED_MODULE_CACHE_MAX_ENTRIES = 8_192;
+const seededModuleTypeCache = new Map();
+
+function readMarketSeedGeneration(eco) {
+  if (!eco) return "";
+  try {
+    if (typeof eco.getMarketSeedGeneration === "function") return String(eco.getMarketSeedGeneration());
+    if (typeof eco.getMarketSnapshotGeneration === "function") return String(eco.getMarketSnapshotGeneration());
+    if (eco.marketSeedGeneration !== undefined && eco.marketSeedGeneration !== null) return String(eco.marketSeedGeneration);
+    if (typeof eco.getMarketMirror === "function" && typeof eco.openMarketDatabase === "function") {
+      const db = eco.openMarketDatabase();
+      const mirror = db ? eco.getMarketMirror(db) : null;
+      if (mirror && mirror.generation !== undefined) return String(mirror.generation);
+    }
+  } catch (_) { /* optional */ }
+  return "";
+}
+
 function seededCatalogModuleType(typeID) {
   const id = positive(typeID);
   if (!id || isPureT1Module(id)) return id;
   let eco = null;
   try { eco = require("./playerBotEconomyRuntime"); } catch (_) { eco = null; }
   if (!eco || typeof eco.listSellOffers !== "function") return id;
+  const now = Date.now();
+  const gen = readMarketSeedGeneration(eco);
+  const cached = seededModuleTypeCache.get(id);
+  if (cached && cached.ecoRef === eco && cached.gen === gen && now - cached.at < SEEDED_MODULE_CACHE_TTL_MS) {
+    return cached.value;
+  }
+  const resolved = resolveSeededCatalogModuleTypeUncached(id, eco);
+  seededModuleTypeCache.delete(id);
+  while (seededModuleTypeCache.size >= SEEDED_MODULE_CACHE_MAX_ENTRIES) {
+    seededModuleTypeCache.delete(seededModuleTypeCache.keys().next().value);
+  }
+  seededModuleTypeCache.set(id, { value: resolved, at: now, gen, ecoRef: eco });
+  return resolved;
+}
+
+function resolveSeededCatalogModuleTypeUncached(id, eco) {
   if (hasMarketSellOffer(eco, id)) return id;
   const reg = deps.registry();
   const item = reg.resolveItemByTypeID(id) || {};
@@ -1160,6 +1195,9 @@ module.exports = {
     isPureT1Charge,
     isPureT1Module,
     seededCatalogModuleType,
+    seededModuleTypeCache,
+    SEEDED_MODULE_CACHE_TTL_MS,
+    SEEDED_MODULE_CACHE_MAX_ENTRIES,
     twoAmmo,
     weaponFamily,
     STYLE_TIERS,
@@ -1170,6 +1208,7 @@ module.exports = {
       doctrineCache.clear();
       styleCache.clear();
       plainTypeCache.clear();
+      seededModuleTypeCache.clear();
       chargePool = null;
       t1ChargePool = null;
       t1ModuleGroupIndex = null;

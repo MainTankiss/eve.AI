@@ -5232,6 +5232,9 @@ function buildPlayerBuyFillSaga({
     status: "forward",
     orderID,
     buyerCharacterID,
+    // Keep only marketEscrowSchema.js whitelisted fillFields keys on pendingFill.
+    buyerWalletID: corporationBuyerID || buyerCharacterID,
+    buyerIsCorp: Boolean(corporationBuyerID > 0),
     sellerCharacterID,
     // Wallet target for the ISK side only; item custody above stays keyed to
     // sellerCharacterID.
@@ -5239,10 +5242,6 @@ function buildPlayerBuyFillSaga({
     sellerIsCorp,
     sellerAccountKey,
     destinationStationID,
-    // Where the goods go. Sagas saved before these fields existed have
-    // neither and keep delivering to the buyer's hangar when recovered.
-    deliveryOwnerID: corporationBuyerID || buyerCharacterID,
-    deliveryFlagID: corporationBuyerID ? ITEM_FLAGS.CORP_DELIVERIES : ITEM_FLAGS.HANGAR,
     typeID,
     fillableQuantity,
     availableQuantity,
@@ -5380,11 +5379,18 @@ async function executePlayerBuyFillSagaUnlocked(
       if (leg.destinationItem) {
         continue;
       }
+      const corpDeliveryOwnerID = (
+        saga.buyerIsCorp ? normalizePositiveInteger(saga.buyerWalletID, 0) : 0
+      ) || (
+        escrowRecord && escrowRecord.isCorp
+          ? normalizePositiveInteger(escrowRecord.walletOwnerId, 0)
+          : 0
+      );
       const moveResult = marketItemCustody.transferItem({
         item: leg.sourceItem,
-        ownerID: normalizePositiveInteger(saga.deliveryOwnerID, 0) || saga.buyerCharacterID,
+        ownerID: corpDeliveryOwnerID || saga.buyerCharacterID,
         locationID: saga.destinationStationID,
-        flagID: Number.isInteger(saga.deliveryFlagID) ? saga.deliveryFlagID : ITEM_FLAGS.HANGAR,
+        flagID: corpDeliveryOwnerID ? ITEM_FLAGS.CORP_DELIVERIES : ITEM_FLAGS.HANGAR,
         quantity: leg.quantity,
         ...(saga.sourceOrderID ? { orderID: saga.sourceOrderID } : {}),
         actor: saga.sellerCharacterID,

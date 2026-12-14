@@ -496,6 +496,11 @@ function reconcileManagedCorporationMemberLimits(bots) {
   const state = require("../corporation/corporationState");
   const skills = require("../skills/skillState");
   const corporationRuntime = require("../corporation/corporationRuntimeState");
+  const botByID = new Map();
+  for (const candidate of Array.isArray(bots) ? bots : []) {
+    const cid = Number(candidate && candidate.characterID) || 0;
+    if (cid > 0) botByID.set(cid, candidate);
+  }
   const reconciled = new Set();
   let updated = 0;
   for (const bot of bots) {
@@ -504,7 +509,7 @@ function reconcileManagedCorporationMemberLimits(bots) {
     reconciled.add(corporationID);
     const corporation = state.getCorporationRecord(corporationID);
     if (!corporation || !String(corporation.foundingOperationID || "").startsWith("evejs-playerbots:")) continue;
-    const ceo = bots.find((candidate) => Number(candidate.characterID) === Number(corporation.ceoID));
+    const ceo = botByID.get(Number(corporation.ceoID));
     if (!ceo || Number(ceo.corporationID) !== corporationID) continue;
     const currentSkills = skills.getCharacterSkillMap(ceo.characterID);
     const leaderGrants = [

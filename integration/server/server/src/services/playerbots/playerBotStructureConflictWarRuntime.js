@@ -68,6 +68,36 @@ function getEligibleStructureConflict(bots, excludedCharacterIDs = new Set(), op
   }
   const worlds = require("../../space/worldData");
   const wars = require("../corporation/warRuntimeState");
+  const allWars = typeof wars.listAllWars === "function" ? (wars.listAllWars() || []) : [];
+  const nowFiletime = BigInt(Date.now()) * 10_000n + 116_444_736_000_000_000n;
+  const pairWarKeys = new Set();
+  const unfinishedWarCorps = new Set();
+  for (const war of allWars) {
+    if (!war) continue;
+    const byID = positiveID(war.declaredByID);
+    const againstID = positiveID(war.againstID);
+    if (byID && againstID) {
+      pairWarKeys.add(byID < againstID ? `${byID}:${againstID}` : `${againstID}:${byID}`);
+    }
+    let unfinished = !war.timeFinished;
+    if (!unfinished) {
+      try { unfinished = BigInt(String(war.timeFinished)) > nowFiletime; } catch (_) { unfinished = true; }
+    }
+    if (unfinished) {
+      if (byID) unfinishedWarCorps.add(byID);
+      if (againstID) unfinishedWarCorps.add(againstID);
+    }
+  }
+  const hasSecurityCache = new Map();
+  const corpHasSecurityFit = (corpID, corpBots) => {
+    if (hasSecurityCache.has(corpID)) return hasSecurityCache.get(corpID);
+    const operations = require("./playerBotOperationRuntime");
+    const ok = corpBots.some((bot) => bot.status !== "paused" &&
+      !excludedCharacterIDs.has(Number(bot.characterID)) && bot.specialty === "security" &&
+      operations.hasRoleShipFit(bot, "security"));
+    hasSecurityCache.set(corpID, ok);
+    return ok;
+  };
   const candidates = [];
   for (const [systemID, entries] of bySystem) {
     const system = worlds.getSolarSystemByID(systemID);
@@ -86,20 +116,24 @@ function getEligibleStructureConflict(bots, excludedCharacterIDs = new Set(), op
         const rightCorp = corporationState.getCorporationRecord(right.corporationID) || {};
         if (positiveID(leftCorp.allianceID) || positiveID(rightCorp.allianceID)) continue;
         if (leftCorp.isNPC === true || rightCorp.isNPC === true) continue;
-        if (hasPairWar(wars, left.corporationID, right.corporationID) ||
-            hasUnfinishedWar(wars, left.corporationID) || hasUnfinishedWar(wars, right.corporationID)) continue;
-        const leftHasSecurity = leftBots.some((bot) => bot.status !== "paused" &&
-          !excludedCharacterIDs.has(Number(bot.characterID)) && bot.specialty === "security" &&
-          require("./playerBotOperationRuntime").hasRoleShipFit(bot, "security"));
-        const rightHasSecurity = rightBots.some((bot) => bot.status !== "paused" &&
-          !excludedCharacterIDs.has(Number(bot.characterID)) && bot.specialty === "security" &&
-          require("./playerBotOperationRuntime").hasRoleShipFit(bot, "security"));
-        // Specialist corps do not each need to duplicate a combat fleet just
-        // to respond to an actual structure rivalry. One prepared security
-        // force is enough to make a normal, billable war viable; it will be
-        // assigned to the side that can field it. The opposing corporation
-        // still needs its own persisted war director and normal treasury.
-        if (!leftHasSecurity && !rightHasSecurity && options.allowUnarmed !== true) continue;
+        const pairKey = left.corporationID < right.corporationID
+          ? `${left.corporationID}:${right.corporationID}`
+          : `${right.corporationID}:${left.corporationID}`;
+        if (pairWarKeys.has(pairKey) ||
+            unfinishedWarCorps.has(left.corporationID) ||
+            unfinishedWarCorps.has(right.corporationID)) continue;
+        let leftHasSecurity = false;
+        let rightHasSecurity = false;
+        if (options.allowUnarmed !== true) {
+          leftHasSecurity = corpHasSecurityFit(left.corporationID, leftBots);
+          rightHasSecurity = corpHasSecurityFit(right.corporationID, rightBots);
+          // Specialist corps do not each need to duplicate a combat fleet just
+          // to respond to an actual structure rivalry. One prepared security
+          // force is enough to make a normal, billable war viable; it will be
+          // assigned to the side that can field it. The opposing corporation
+          // still needs its own persisted war director and normal treasury.
+          if (!leftHasSecurity && !rightHasSecurity) continue;
+        }
         candidates.push({
           systemID,
           left,
@@ -259,11 +293,13 @@ function rivalryWarsEnabled() {
   return String(process.env.EVEJS_PLAYER_BOTS_BOT_VERSUS_BOT ?? "1").trim() !== "0";
 }
 
-function isBotRunCorporation(corporationID, roster) {
+function isBotRunCorporation(corporationID, roster, botIDs = null) {
   const corporation = require("../corporation/corporationState").getCorporationRecord(corporationID) || {};
   if (!corporation.corporationID && !corporation.ceoID) return false;
   if (corporation.isNPC === true) return false;
   const ceoID = Number(corporation.ceoID) || 0;
+  if (!ceoID) return false;
+  if (botIDs instanceof Set) return botIDs.has(ceoID);
   return roster.some((bot) => Number(bot.characterID) === ceoID);
 }
 
@@ -318,18 +354,23 @@ async function declareRivalryWar(bots = [], options = {}) {
   const structures = (typeof require("../structure/structureState").peekStructures === "function" ? require("../structure/structureState").peekStructures() : require("../structure/structureState").listStructures())
     .filter((structure) => structure && !structure.destroyedAt && !structure.unanchoring);
   const corporationState = require("../corporation/corporationState");
+  const botIDs = new Set(roster.map((bot) => Number(bot && bot.characterID)).filter(Boolean));
+  const hqByCorp = new Map();
+  for (const structure of structures) {
+    const ownerCorpID = positiveID(structure.ownerCorpID || structure.ownerID);
+    if (ownerCorpID && !hqByCorp.has(ownerCorpID)) hqByCorp.set(ownerCorpID, structure);
+  }
   const byCorporation = new Map();
   for (const bot of roster) {
     const corporationID = getCorporationID(bot);
     if (!corporationID) continue;
     if (!byCorporation.has(corporationID)) {
       const record = corporationState.getCorporationRecord(corporationID) || {};
-      const headquarters = structures.find((structure) =>
-        positiveID(structure.ownerCorpID || structure.ownerID) === corporationID);
+      const headquarters = hqByCorp.get(corporationID) || null;
       byCorporation.set(corporationID, {
         corporationID,
         allianceID: positiveID(record.allianceID),
-        botRun: isBotRunCorporation(corporationID, roster),
+        botRun: isBotRunCorporation(corporationID, roster, botIDs),
         warHeadquartersID: headquarters ? positiveID(headquarters.structureID || headquarters.itemID) : 0,
         combatSpecialty: false,
         members: 0,

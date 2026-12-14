@@ -15,12 +15,16 @@ const text = fs.readFileSync(FILE, "utf8");
 test("corporation buy orders deliver to Corporation Deliveries; personal ones to the hangar", () => {
   const build = text.slice(text.indexOf("function buildPlayerBuyFillSaga"), text.indexOf("async function compensatePlayerBuyFillSaga"));
   assert.match(build, /const corporationBuyerID = escrowRecord && escrowRecord\.isCorp\s*\?\s*normalizePositiveInteger\(escrowRecord\.walletOwnerId, 0\)\s*:\s*0;/);
-  assert.match(build, /deliveryOwnerID: corporationBuyerID \|\| buyerCharacterID,/);
-  assert.match(build, /deliveryFlagID: corporationBuyerID \? ITEM_FLAGS\.CORP_DELIVERIES : ITEM_FLAGS\.HANGAR,/);
+  // Keep persisted saga rows strictly within marketEscrowSchema.js whitelisted keys.
+  assert.doesNotMatch(build, /\bdeliveryOwnerID\b/);
+  assert.doesNotMatch(build, /\bdeliveryFlagID\b/);
+  assert.match(build, /buyerWalletID:\s*corporationBuyerID \|\| buyerCharacterID,/);
+  assert.match(build, /buyerIsCorp:\s*Boolean\(corporationBuyerID\s*>\s*0\),/);
 });
 
 test("the fill moves goods where the saga says, and old sagas keep the buyer's hangar", () => {
   const run = text.slice(text.indexOf("async function executePlayerBuyFillSagaUnlocked"));
-  assert.match(run, /ownerID: normalizePositiveInteger\(saga\.deliveryOwnerID, 0\) \|\| saga\.buyerCharacterID,/);
-  assert.match(run, /flagID: Number\.isInteger\(saga\.deliveryFlagID\) \? saga\.deliveryFlagID : ITEM_FLAGS\.HANGAR,/);
+  assert.match(run, /const corpDeliveryOwnerID =/);
+  assert.match(run, /ownerID:\s*corpDeliveryOwnerID \|\| saga\.buyerCharacterID,/);
+  assert.match(run, /flagID:\s*corpDeliveryOwnerID \? ITEM_FLAGS\.CORP_DELIVERIES : ITEM_FLAGS\.HANGAR,/);
 });

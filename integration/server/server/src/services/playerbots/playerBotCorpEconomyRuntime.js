@@ -74,9 +74,46 @@ function flushEconomy() {
   if (!flush || flush.success !== true) throw new Error(flush && flush.errorMsg || "PLAYERBOT_CORP_ECONOMY_FLUSH_FAILED");
 }
 
+async function flushEconomyDurable() {
+  let durableFlush = null;
+  if (repo && typeof repo.flushTableDurable === "function") {
+    durableFlush = (table) => repo.flushTableDurable(table);
+  } else if (repo && repo.domain === "service:playerbots") {
+    try {
+      const persistenceWorker = require("../../gameStore/persistenceWorker");
+      const gameStore = require("../../gameStore");
+      if (
+        persistenceWorker &&
+        typeof persistenceWorker.isEnabled === "function" &&
+        persistenceWorker.isEnabled() === true &&
+        gameStore &&
+        typeof gameStore.flushTableDurable === "function"
+      ) {
+        durableFlush = (table) => gameStore.flushTableDurable(table);
+      }
+    } catch (_) {
+      durableFlush = null;
+    }
+  }
+  if (durableFlush) {
+    const flush = await durableFlush(TABLE);
+    if (!flush || flush.success !== true) {
+      throw new Error((flush && flush.errorMsg) || "PLAYERBOT_CORP_ECONOMY_FLUSH_FAILED");
+    }
+    return;
+  }
+  flushEconomy();
+}
+
 function saveState(state) {
   writeEconomy(ECONOMY_PATH, state);
   flushEconomy();
+  return state;
+}
+
+async function saveStateDurable(state) {
+  writeEconomy(ECONOMY_PATH, state);
+  await flushEconomyDurable();
   return state;
 }
 
@@ -604,7 +641,7 @@ async function fundMembersInOrder(bots) {
       }
     }
   }
-  if (summary.grants || summary.refused) saveState(state);
+  if (summary.grants || summary.refused) await saveStateDurable(state);
   return summary;
 }
 

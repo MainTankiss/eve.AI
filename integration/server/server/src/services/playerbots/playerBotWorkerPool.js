@@ -253,24 +253,24 @@ function createComputePool(options = {}) {
 
   // Adaptive worker scaling based on load
   function startAdaptiveScaling() {
-    if (adaptiveWorkerTimer) return;
+    if (adaptiveWorkerTimer || !isEnabled()) return;
     adaptiveWorkerTimer = setInterval(() => {
       if (shutDown) {
         clearInterval(adaptiveWorkerTimer);
         adaptiveWorkerTimer = null;
         return;
       }
+      if (!isEnabled()) return;
       const newCount = adaptiveWorkerCount(baseWorkerCount);
       if (newCount !== currentMaxWorkers) {
         currentMaxWorkers = newCount;
-        // Spawn new workers if needed
-        while (workers.length < currentMaxWorkers && !shutDown) {
-          spawnWorker();
-        }
-        // Dispatch any waiting tasks
+        // Dispatch any waiting tasks without eagerly spawning idle workers
         dispatch();
       }
     }, 30000); // Check every 30 seconds
+    if (adaptiveWorkerTimer && typeof adaptiveWorkerTimer.unref === "function") {
+      adaptiveWorkerTimer.unref();
+    }
   }
 
   function assignToSlot(slot, entry) {
@@ -408,14 +408,16 @@ function createComputePool(options = {}) {
         }
       }
     }
+    const queuedTotal = Object.values(queuedByPriority).reduce((a, b) => a + b, 0);
     return {
       enabled: isEnabled(),
       completed,
       failed,
       fallbacks,
       inFlight,
-      queued: queuedByPriority,
-      queuedTotal: Object.values(queuedByPriority).reduce((a, b) => a + b, 0),
+      queued: queuedTotal,
+      queuedTotal,
+      queuedByPriority,
       workers: workers.filter((slot) => !slot.dead).length,
       maxWorkers: currentMaxWorkers,
       baseWorkers: baseWorkerCount,
@@ -462,7 +464,7 @@ function createComputePool(options = {}) {
   }
 
   // Start adaptive scaling
-  startAdaptiveScaling();
+  if (isEnabled()) startAdaptiveScaling();
 
   return {
     isEnabled,

@@ -9,13 +9,14 @@ const WORKER_PATH = path.join(__dirname, "playerBotMarketMirrorWorker.js");
 const JITA_SYSTEM_ID = 30000142;
 const DEFAULT_POLL_MS = 2500;
 const DEFAULT_SEED_POLL_MS = 30_000;
-const MIN_NUDGE_INTERVAL_MS = 1500;
+const MIN_NUDGE_INTERVAL_MS = 300;
 const DEFAULT_SYNC_TIMEOUT_MS = 5000;
 const MAX_BUY_BUCKETS_PER_SNAPSHOT = 32;
 const MAX_WORKER_FAILURES = 5;
 
 const entries = new Map();
 const dbCanonicalCache = new WeakMap();
+const mirrorStats = { hits: 0, staleHits: 0, misses: 0 };
 
 function resolveCanonical(filePath) {
   let resolved;
@@ -103,6 +104,7 @@ function projectOpenOrderRow(raw) {
     vol_remaining: raw.vol_remaining,
     min_volume: raw.min_volume,
     escrow: raw.escrow,
+    issued_at: raw.issued_at,
     updated_at: raw.updated_at,
     bid: raw.bid,
     state: raw.state,
@@ -383,6 +385,7 @@ function applySnapshot(entry, msg) {
   entry.state = state;
   entry.generation = Number(msg.generation) || 0;
   entry.snapshot = createSnapshotView(state, msg);
+  entry.lastSyncedAtMs = Date.now();
   entry.healingSync = false;
   entry.snapshotCount += 1;
   entry.lastMessageType = "snapshot";
@@ -393,6 +396,7 @@ function applyDelta(entry, msg) {
   if (!entry.state || !Number.isFinite(baseGen) || baseGen !== entry.generation) {
     entry.snapshot = null;
     entry.state = null;
+    entry.lastSyncedAtMs = 0;
     if (!entry.healingSync && entry.worker && !entry.closed) {
       entry.healingSync = true;
       entry.resyncCount += 1;
@@ -417,6 +421,7 @@ function applyDelta(entry, msg) {
   ) {
     entry.generation = Number(msg.generation) || entry.generation;
     entry.snapshot = createSnapshotView(state, msg);
+    entry.lastSyncedAtMs = Date.now();
     entry.deltaCount += 1;
     entry.noopDeltaCount += 1;
     entry.lastMessageType = "delta";
@@ -550,6 +555,7 @@ function applyDelta(entry, msg) {
 
   entry.generation = Number(msg.generation) || entry.generation;
   entry.snapshot = createSnapshotView(state, msg);
+  entry.lastSyncedAtMs = Date.now();
   entry.deltaCount += 1;
   entry.lastMessageType = "delta";
   return true;
@@ -579,6 +585,10 @@ function createEntry(key, dbPath) {
     syncSeq: 0,
     lastNudgedStatKey: null,
     lastNudgeAtMs: 0,
+    lastSyncedAtMs: 0,
+    hits: 0,
+    staleHits: 0,
+    misses: 0,
     restartAfterMs: 0,
     failures: 0,
     disabled: false,
@@ -707,6 +717,7 @@ function spawnWorker(entry) {
     if (!entry.closed) {
       entry.snapshot = null;
       entry.state = null;
+      entry.lastSyncedAtMs = 0;
       entry.generation = 0;
       entry.healingSync = false;
       entry.failures += 1;
@@ -721,12 +732,31 @@ function spawnWorker(entry) {
   return worker;
 }
 
+function nudgeEntryIfDue(entry, currentStatKey, nowMs) {
+  const minNudgeIntervalMs = resolveMinNudgeIntervalMs();
+  if (
+    currentStatKey &&
+    entry.lastNudgedStatKey !== currentStatKey &&
+    nowMs - (entry.lastNudgeAtMs || 0) >= minNudgeIntervalMs &&
+    entry.worker
+  ) {
+    entry.lastNudgedStatKey = currentStatKey;
+    entry.lastNudgeAtMs = nowMs;
+    entry.nudgeCount += 1;
+    try {
+      entry.worker.postMessage({ type: "syncNow" });
+    } catch (_) {}
+  }
+}
+
 /**
  * Returns the latest main-thread indexed snapshot if it matches the live file
- * stat fingerprint; returns null when warming up, disabled, or stale so the
- * caller falls back synchronously to SQLite without stale reads.
+ * stat fingerprint (or, when `options.maxStaleMs > 0`, was synced within that
+ * bounded window while triggering a rate-limited async resync); returns null
+ * when warming up, disabled, or outside the freshness window so the caller
+ * falls back synchronously to SQLite.
  */
-function getMirrorForDb(db) {
+function getMirrorForDb(db, options = {}) {
   if (!isMirrorEligibleDb(db)) return null;
   const { key, dbPath } = getCanonicalInfo(db);
   let entry = entries.get(key);
@@ -748,27 +778,57 @@ function getMirrorForDb(db) {
     }
   }
   const snapshot = entry.snapshot;
-  if (!snapshot) return null;
-  const currentStatKey = computeDbStatKey(entry.dbPath);
-  if (!currentStatKey || currentStatKey !== snapshot.dbStatKey) {
-    const nowMs = Date.now();
-    const minNudgeIntervalMs = resolveMinNudgeIntervalMs();
-    if (
-      currentStatKey &&
-      entry.lastNudgedStatKey !== currentStatKey &&
-      nowMs - (entry.lastNudgeAtMs || 0) >= minNudgeIntervalMs &&
-      entry.worker
-    ) {
-      entry.lastNudgedStatKey = currentStatKey;
-      entry.lastNudgeAtMs = nowMs;
-      entry.nudgeCount += 1;
-      try {
-        entry.worker.postMessage({ type: "syncNow" });
-      } catch (_) {}
-    }
+  if (!snapshot) {
+    entry.misses += 1;
+    mirrorStats.misses += 1;
     return null;
   }
-  return snapshot;
+  const currentStatKey = computeDbStatKey(entry.dbPath);
+  if (currentStatKey && currentStatKey === snapshot.dbStatKey) {
+    entry.hits += 1;
+    mirrorStats.hits += 1;
+    return snapshot;
+  }
+  const nowMs = Date.now();
+  const maxStaleMs = Math.max(0, Number(options && options.maxStaleMs) || 0);
+  nudgeEntryIfDue(entry, currentStatKey, nowMs);
+  if (maxStaleMs > 0 && currentStatKey && entry.lastSyncedAtMs > 0 && (nowMs - entry.lastSyncedAtMs) <= maxStaleMs) {
+    entry.staleHits += 1;
+    mirrorStats.staleHits += 1;
+    return snapshot;
+  }
+  entry.misses += 1;
+  mirrorStats.misses += 1;
+  return null;
+}
+
+function getMirrorStats(dbOrPath = null) {
+  if (dbOrPath) {
+    const filePath = typeof dbOrPath === "string" ? dbOrPath : (dbOrPath && dbOrPath.filePath);
+    if (typeof filePath !== "string" || !filePath) return null;
+    const { key } = resolveCanonical(filePath);
+    const entry = entries.get(key);
+    if (!entry) return null;
+    const total = entry.hits + entry.staleHits + entry.misses;
+    return {
+      hits: entry.hits,
+      staleHits: entry.staleHits,
+      misses: entry.misses,
+      total,
+      hitRate: total > 0 ? (entry.hits + entry.staleHits) / total : 0,
+      lastSyncedAtMs: entry.lastSyncedAtMs,
+      nudgeCount: entry.nudgeCount,
+    };
+  }
+  const total = mirrorStats.hits + mirrorStats.staleHits + mirrorStats.misses;
+  return {
+    hits: mirrorStats.hits,
+    staleHits: mirrorStats.staleHits,
+    misses: mirrorStats.misses,
+    total,
+    hitRate: total > 0 ? (mirrorStats.hits + mirrorStats.staleHits) / total : 0,
+    entries: entries.size,
+  };
 }
 
 /**
@@ -832,6 +892,10 @@ function getMirrorDiagnostics(dbOrPath) {
     lastOrderReadMode: entry.lastOrderReadMode,
     lastSeedSource: entry.lastSeedSource,
     lastMessageType: entry.lastMessageType,
+    lastSyncedAtMs: entry.lastSyncedAtMs,
+    hits: entry.hits,
+    staleHits: entry.staleHits,
+    misses: entry.misses,
   };
 }
 
@@ -885,5 +949,6 @@ module.exports = {
   waitForMirrorSync,
   closeAllMirrors,
   getMirrorDiagnostics,
+  getMirrorStats,
   _setEntryGenerationForTest,
 };

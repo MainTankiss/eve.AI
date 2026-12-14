@@ -37,11 +37,49 @@ function positiveID(value) {
   return Number.isSafeInteger(numeric) && numeric > 0 ? numeric : 0;
 }
 
+function peekState() {
+  repo.ensureTable(TABLE);
+  const result = repo.read(TABLE, STATE_PATH);
+  const data = result.success && result.data && typeof result.data === "object" ? result.data : null;
+  if (data && data.corporations && typeof data.corporations === "object") return data;
+  return { version: 1, corporations: {} };
+}
+
 function readState() {
   repo.ensureTable(TABLE);
   const result = repo.read(TABLE, STATE_PATH);
   const data = result.success && result.data && typeof result.data === "object" ? result.data : {};
   return { version: 1, corporations: {}, ...clone(data) };
+}
+
+function yieldMobilizationTurn() {
+  if (typeof setImmediate === "function") {
+    return new Promise((resolve) => setImmediate(resolve));
+  }
+  return new Promise((resolve) => setTimeout(resolve, 0));
+}
+
+function buildMobilizationRosterContext(bots) {
+  const rosterIDs = new Set();
+  const botsByCorp = new Map();
+  for (const candidate of Array.isArray(bots) ? bots : []) {
+    if (!candidate) continue;
+    const cid = Number(candidate.characterID);
+    if (cid > 0) rosterIDs.add(cid);
+    const corpID = getCurrentCorporationID(candidate);
+    if (!corpID) continue;
+    let bucket = botsByCorp.get(corpID);
+    if (!bucket) {
+      bucket = [];
+      botsByCorp.set(corpID, bucket);
+    }
+    bucket.push(candidate);
+  }
+  return {
+    rosterIDs,
+    botsByCorp,
+    eligibleSourceCache: new Map(),
+  };
 }
 
 function flushRowsSyncOrTable(targetRepo, table, rowKeys) {
@@ -130,12 +168,11 @@ function botRoster() {
 }
 
 function getCurrentCorporationID(bot) {
-  // Only the corporation is read, so the shared record is enough and avoids
+  // Only the corporation is read, so a zero-clone peek/shared record avoids
   // copying the whole character on every roster scan.
   const characterState = require("../character/characterState");
-  const character = (typeof characterState.readSharedCharacterRecord === "function"
-    ? characterState.readSharedCharacterRecord(bot && bot.characterID)
-    : characterState.getCharacterRecord(bot && bot.characterID)) || {};
+  const reader = characterState && (characterState.peekCharacterRecord || characterState.readSharedCharacterRecord || characterState.getCharacterRecord);
+  const character = (typeof reader === "function" ? reader(bot && bot.characterID) : null) || {};
   return positiveID(character.corporationID || bot && bot.corporationID);
 }
 
@@ -298,7 +335,7 @@ async function processFirstWarGrants() {
   return withCoalescedWarFlush(() => processFirstWarGrantsInner());
 }
 async function processFirstWarGrantsInner() {
-  const state = readState();
+  const state = peekState();
   const pending = Object.values(state.corporations)
     .map((entry) => entry && entry.firstWarGrant)
     .filter((grant) => grant && ["armed", "pending-credit", "crediting"].includes(grant.status));
@@ -327,7 +364,7 @@ function activeWarIDForCorporation(corporationID) {
 function getWarCombatAssignment(corporationID, characterID, warID = 0) {
   const qualified = getGrantAndWar(corporationID);
   if (!qualified || (positiveID(warID) && Number(qualified.war.warID) !== positiveID(warID))) return null;
-  const entry = getCorporationEntry(readState(), corporationID);
+  const entry = qualified.entry || getCorporationEntry(peekState(), corporationID);
   const assignment = entry && entry.warCombatAssignments &&
     entry.warCombatAssignments[String(positiveID(characterID))];
   if (!assignment || !positiveID(assignment.warID) ||
@@ -354,14 +391,13 @@ function getActiveWarCombatAssignment(bot) {
 }
 
 function memberSecurityPilots(corporationID, bots = botRoster(), excludedCharacterIDs = new Set(), warID = 0) {
+  const targetCorporationID = Number(corporationID);
   return bots.filter((bot) => {
-    const assignment = bot.specialty === "security"
-      ? null
-      : getWarCombatAssignment(corporationID, bot.characterID, warID);
-    return getCurrentCorporationID(bot) === Number(corporationID) &&
-      (bot.specialty === "security" || Boolean(assignment)) &&
-      bot.status !== "paused" && bot.autonomyPaused !== true &&
-      !excludedCharacterIDs.has(Number(bot.characterID));
+    if (!bot || bot.status === "paused" || bot.autonomyPaused === true) return false;
+    if (excludedCharacterIDs.has(Number(bot.characterID))) return false;
+    if (getCurrentCorporationID(bot) !== targetCorporationID) return false;
+    if (bot.specialty === "security") return true;
+    return Boolean(getWarCombatAssignment(targetCorporationID, bot.characterID, warID));
   });
 }
 
@@ -529,7 +565,7 @@ function canMobilizeOwnCorpMember(corporationID, bot, bots, excludedCharacterIDs
   if (operation && (operation.pending === true || operation.status === "review")) return false;
   const cycle = require("./playerBotIndustryCycleRuntime").getCycle(characterID);
   if (cycle && (cycle.status === "review" || cycle.pending)) return false;
-  const activeWarAssignment = Object.values(readState().corporations || {})
+  const activeWarAssignment = Object.values(peekState().corporations || {})
     .some((entry) => entry && Object.values(entry.warCombatAssignments || {})
       .some((member) => Number(member && member.characterID) === characterID &&
         getWarCombatAssignment(Number(entry.corporationID), characterID)));
@@ -622,20 +658,44 @@ async function assignOwnCorpWarCombatPilotsInner(corporationID, war, bots, targe
   return { assigned: [...refreshed, ...mobilized], refreshed, mobilized, combatPilots: combatPilots.length };
 }
 
-function canLeaveSource(bot, bots) {
-  if (bot.status === "paused" || bot.autonomyPaused === true || bot.founder === true) return false;
+function canLeaveSource(bot, bots, context = null) {
+  if (!bot || bot.status === "paused" || bot.autonomyPaused === true || bot.founder === true) return false;
   const corporations = require("../corporation/corporationState");
   const sourceID = getCurrentCorporationID(bot);
-  const source = corporations.getCorporationRecord(sourceID) || {};
-  const rosterIDs = new Set(bots.map((candidate) => Number(candidate.characterID)));
-  // Recruitment can move idle security bots only between bot-only corps. A
-  // mixed corporation, especially a human-CEO test corporation, keeps its own
-  // personnel unless its commander explicitly joins the war corporation.
-  if (activeMembers(sourceID).some((member) => !rosterIDs.has(Number(member.characterID)))) return false;
-  if (typeof corporations.getCharacterIDsInCorporation === "function" &&
-      corporations.getCharacterIDsInCorporation(sourceID)
-        .some((characterID) => !rosterIDs.has(Number(characterID)))) return false;
-  if (Number(source.ceoID) === Number(bot.characterID) || ownerWars(sourceID).some(warIsOngoing)) return false;
+  if (!sourceID) return false;
+  const rosterIDs = context && context.rosterIDs instanceof Set
+    ? context.rosterIDs
+    : new Set((Array.isArray(bots) ? bots : []).map((candidate) => Number(candidate.characterID)));
+  const sourceCache = context && context.eligibleSourceCache instanceof Map
+    ? context.eligibleSourceCache
+    : null;
+  let sourceMeta = sourceCache ? sourceCache.get(sourceID) : undefined;
+  if (sourceMeta === undefined) {
+    const source = corporations.getCorporationRecord(sourceID) || {};
+    // Recruitment can move idle security bots only between bot-only corps. A
+    // mixed corporation, especially a human-CEO test corporation, keeps its own
+    // personnel unless its commander explicitly joins the war corporation.
+    const hasNonRosterMember = activeMembers(sourceID).some((member) => !rosterIDs.has(Number(member.characterID))) ||
+      (typeof corporations.getCharacterIDsInCorporation === "function" &&
+        corporations.getCharacterIDsInCorporation(sourceID)
+          .some((characterID) => !rosterIDs.has(Number(characterID))));
+    const inOngoingWar = ownerWars(sourceID).some(warIsOngoing);
+    if (hasNonRosterMember || inOngoingWar) {
+      sourceMeta = { eligible: false, ceoID: Number(source.ceoID) || 0, fitCount: 0 };
+    } else {
+      const corpBots = context && context.botsByCorp instanceof Map
+        ? (context.botsByCorp.get(sourceID) || [])
+        : bots;
+      const fitCount = memberSecurityBots(sourceID, corpBots).length;
+      sourceMeta = {
+        eligible: fitCount >= MIN_SOURCE_COMBAT_PILOTS,
+        ceoID: Number(source.ceoID) || 0,
+        fitCount,
+      };
+    }
+    if (sourceCache) sourceCache.set(sourceID, sourceMeta);
+  }
+  if (!sourceMeta.eligible || sourceMeta.ceoID === Number(bot.characterID)) return false;
   const member = require("../corporation/corporationRuntimeState")
     .getCorporationMember(sourceID, Number(bot.characterID)) || {};
   for (const field of ["roles", "grantableRoles", "rolesAtHQ", "grantableRolesAtHQ",
@@ -646,9 +706,8 @@ function canLeaveSource(bot, bots) {
   if (operations.hasActiveOperation(bot.characterID)) return false;
   const cycle = require("./playerBotIndustryCycleRuntime").getCycle(bot.characterID);
   if (cycle && (["active", "holding", "review"].includes(cycle.status) || cycle.pending)) return false;
-  const fitMembers = memberSecurityBots(sourceID, bots);
   const candidateHasFit = operations.hasRoleShipFit(bot, "security");
-  return fitMembers.length - Number(candidateHasFit) >= MIN_SOURCE_COMBAT_PILOTS;
+  return sourceMeta.fitCount - Number(candidateHasFit) >= MIN_SOURCE_COMBAT_PILOTS;
 }
 
 function findCorpRecruiter(corporationID, bots = botRoster()) {
@@ -802,23 +861,32 @@ async function ensureCorpCombatPilotsInner(corporationID, bots = botRoster(), ta
   const limit = Math.max(0, Number(corporation.memberLimit) || 20);
   const warID = positiveID(requestedWarID) || activeWarIDForCorporation(id);
   let currentBots = botRoster();
-  let combatPilots = memberSecurityPilots(id, currentBots, excludedCharacterIDs, warID);
+  let rosterContext = buildMobilizationRosterContext(currentBots);
+  let combatPilots = memberSecurityPilots(id, rosterContext.botsByCorp.get(id) || [], excludedCharacterIDs, warID);
   const recruited = [];
   let mobilized = [];
   if (warID) {
     const war = findWarFor(id, 0, warID) || ownerWars(id).find((candidate) => Number(candidate.warID) === warID);
-    const local = await assignOwnCorpWarCombatPilots(id, war, currentBots, target, excludedCharacterIDs);
+    const local = await assignOwnCorpWarCombatPilots(id, war, rosterContext.botsByCorp.get(id) || [], target, excludedCharacterIDs);
     mobilized = local.mobilized;
-    currentBots = botRoster();
-    combatPilots = memberSecurityPilots(id, currentBots, excludedCharacterIDs, warID);
+    if (mobilized.length || (local.refreshed && local.refreshed.length)) {
+      currentBots = botRoster();
+      rosterContext = buildMobilizationRosterContext(currentBots);
+    }
+    combatPilots = memberSecurityPilots(id, rosterContext.botsByCorp.get(id) || [], excludedCharacterIDs, warID);
   }
   while (combatPilots.length < target) {
     const currentMemberCount = activeMembers(id).length;
     if (currentMemberCount >= limit) break;
-    const sources = currentBots.filter((bot) => getCurrentCorporationID(bot) !== id &&
-      bot.specialty === "security" && !excludedCharacterIDs.has(Number(bot.characterID)) &&
-      canLeaveSource(bot, currentBots))
-      .sort((left, right) => Number(left.characterID) - Number(right.characterID));
+    const sources = [];
+    let scannedCandidates = 0;
+    for (const bot of currentBots) {
+      if (!bot || bot.specialty !== "security" || excludedCharacterIDs.has(Number(bot.characterID))) continue;
+      if (getCurrentCorporationID(bot) === id) continue;
+      if (++scannedCandidates % 25 === 0) await yieldMobilizationTurn();
+      if (canLeaveSource(bot, currentBots, rosterContext)) sources.push(bot);
+    }
+    sources.sort((left, right) => Number(left.characterID) - Number(right.characterID));
     if (!sources.length) break;
     let joined = null;
     for (const candidate of sources) {
@@ -830,7 +898,9 @@ async function ensureCorpCombatPilotsInner(corporationID, bots = botRoster(), ta
     }
     if (!joined) break;
     currentBots = botRoster();
-    combatPilots = memberSecurityPilots(id, currentBots, excludedCharacterIDs, warID);
+    rosterContext = buildMobilizationRosterContext(currentBots);
+    combatPilots = memberSecurityPilots(id, rosterContext.botsByCorp.get(id) || [], excludedCharacterIDs, warID);
+    await yieldMobilizationTurn();
   }
   if (combatPilots.length < target && recruited.length === 0 && mobilized.length === 0) {
     log.info(`[PlayerBots] War recruitment deferred corp=${id}: ${combatPilots.length}/${target} security pilots; no safe local candidate, eligible donor, or free member slot is available.`);
@@ -849,7 +919,7 @@ async function ensureCorpCombatPilotsInner(corporationID, bots = botRoster(), ta
 
 function getGrantAndWar(corporationID) {
   const id = positiveID(corporationID);
-  const entry = getCorporationEntry(readState(), id);
+  const entry = getCorporationEntry(peekState(), id);
   const grant = entry && entry.firstWarGrant;
   if (!grant || grant.status !== "granted") return null;
   const war = findWarFor(id, grant.opponentCorporationID, Number(grant.warID));
@@ -957,10 +1027,16 @@ function getCombatUpgradeSupport(bot) {
   if (!qualified) return null;
   if (bot.specialty !== "security" &&
       !getWarCombatAssignment(corporationID, bot.characterID, qualified.war.warID)) return null;
-  const record = getStipend(corporationID, bot.characterID);
-  if (!record || record.stipend.status !== "funded") return null;
-  const settled = settleUpgradeReservation(bot, record);
-  const stipend = settled.stipend;
+  const peekedEntry = qualified.entry || getCorporationEntry(peekState(), corporationID);
+  const peekedStipend = peekedEntry && peekedEntry.combatStipends &&
+    peekedEntry.combatStipends[String(positiveID(bot.characterID))];
+  if (!peekedStipend || peekedStipend.status !== "funded") return null;
+  let stipend = peekedStipend;
+  if (peekedStipend.reservedOperationID) {
+    const record = getStipend(corporationID, bot.characterID);
+    if (!record || record.stipend.status !== "funded") return null;
+    stipend = settleUpgradeReservation(bot, record).stipend;
+  }
   if (stipend.legacyDuplicateRefund && stipend.legacyDuplicateRefund.status !== "refunded") return null;
   const reserved = Number(stipend.reservedAmount) || 0;
   const remainingBudget = Math.max(0, (Number(stipend.amount) || 0) -
@@ -1298,10 +1374,11 @@ async function runFirstWarMobilizationInner(options = {}) {
       } catch (error) {
         log.warn(`[PlayerBots] War recruitment deferred corp=${corporationID}: ${String(error && error.message || error).slice(0, 180)}.`);
       }
+      await yieldMobilizationTurn();
     }
   }
   let fundedPilots = 0;
-  const state = readState();
+  const state = peekState();
   for (const entry of Object.values(state.corporations)) {
     const grant = entry && entry.firstWarGrant;
     if (!grant || grant.status !== "granted") continue;
@@ -1309,6 +1386,7 @@ async function runFirstWarMobilizationInner(options = {}) {
     if (!war || war.timeFinished) continue;
     const result = await fundCombatPilots(entry.corporationID, war, grant, bots, excluded);
     fundedPilots += Number(result.funded) || 0;
+    await yieldMobilizationTurn();
   }
   return { grants, recruitedPilots, mobilizedPilots, fundedPilots };
 }
@@ -1320,7 +1398,7 @@ function processFirstWarMobilization(options = {}) {
 }
 
 function getStatusSummary() {
-  const state = readState();
+  const state = peekState();
   const activeWarIDs = new Set([...listActiveBotWars().keys()]);
   let grants = 0;
   let pendingGrants = 0;
@@ -1378,7 +1456,7 @@ module.exports = {
   getCombatUpgradeSupport,
   reconcileOrphanedUpgradeReservation,
   reserveCombatUpgrade,
-  _testing: { readState, saveState, activeMembers, findWarFor, warIsOngoing, findOpenInvitation,
+  _testing: { peekState, readState, saveState, buildMobilizationRosterContext, activeMembers, findWarFor, warIsOngoing, findOpenInvitation,
     canLeaveSource, memberSecurityBots, memberSecurityPilots, fundCombatPilots,
     getWarCombatAssignment, queueWarCombatTraining, assignOwnCorpWarCombatPilots,
     formatWarTrainingError, journalTimeMs, inspectLegacyStipendTransfer, reconcileLegacyStipendPayments },
