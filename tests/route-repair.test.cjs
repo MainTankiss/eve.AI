@@ -55,5 +55,5 @@ test("a capsule pilot buys at the nearest market selling the whole package, at a
   assert.match(fn, /candidate\.complete && !candidate\.isJita/);
   assert.doesNotMatch(fn, /security/);
   assert.match(fn, /hops > CAPSULE_MARKET_MAX_JUMPS/);
-  assert.match(ops, /const marketStationID = findCapsuleRecoveryStation\(bot, rung\) \|\| findUpgradeMarketStation\(bot, rung\);/);
+  assert.match(ops, /findCapsuleRecoveryStation\(bot, rung\)\s*\|\|\s*findUpgradeMarketStation\(bot, rung\)/);
 });
