@@ -1096,7 +1096,8 @@ function travelToSystem(operation, bot, destinationSystemID, store = OPERATION_S
   const useAsyncStore = Boolean(store && typeof store.saveAsync === "function" && typeof store.blockAsync === "function");
   const route = ensureRouteTask(operation, bot, destinationID, useAsyncStore ? { flush: false } : undefined);
   if (route.error) return useAsyncStore ? store.blockAsync(operation, "blocked", route.error) : store.block(operation, "blocked", route.error);
-  if (operation.routeTaskID !== route.task.taskID) {
+  const routeBoundChanged = String(operation.routeTaskID ?? "").trim().toUpperCase() !== String(route.task.taskID ?? "").trim().toUpperCase();
+  if (routeBoundChanged) {
     operation.routeTaskID = route.task.taskID;
     record(operation, `Route ${route.task.taskID} to system ${destinationID} (${route.hops} jumps); risk ${route.risk.lowsecSystemIDs.length} low-sec and ${route.risk.nullsecSystemIDs.length} null-sec systems.`);
     if (useAsyncStore) store.saveAsync(operation);
@@ -1104,9 +1105,29 @@ function travelToSystem(operation, bot, destinationSystemID, store = OPERATION_S
   } else if (useAsyncStore && route.created && typeof scheduleOperationTableFlush === "function") {
     scheduleOperationTableFlush(TABLE);
   }
-  require("./playerBotAutonomyRuntime").ensureNavigationTask(route.task.taskID).catch((error) =>
-    require("../../utils/logger").warn(`[PlayerBots] Could not advance route ${route.task.taskID}: ${error.message}`));
-  return { delayMs: TRAVEL_DELAY_MS };
+  const nowMs = Date.now();
+  const quietArriveAtMs = Number(route.task && route.task.progress && route.task.progress.quiet && route.task.progress.quiet.arriveAtMs) || 0;
+  const quietFuture = quietArriveAtMs > nowMs;
+  const rawTaskTime = route.task && (route.task.updatedAt || route.task.createdAt);
+  const taskTimestampMs = typeof rawTaskTime === "number"
+    ? rawTaskTime
+    : (rawTaskTime ? Date.parse(String(rawTaskTime)) : NaN);
+  const routeTaskStale = !quietFuture && Number.isFinite(taskTimestampMs) && (nowMs - taskTimestampMs >= 60_000);
+  if (route.created === true || routeBoundChanged || routeTaskStale) {
+    require("./playerBotAutonomyRuntime").ensureNavigationTask(route.task.taskID).catch((error) =>
+      require("../../utils/logger").warn(`[PlayerBots] Could not advance route ${route.task.taskID}: ${error.message}`));
+  }
+  const routeDelayMs = quietFuture
+    ? Math.max(TRAVEL_DELAY_MS, Math.min(10 * 60_000, Math.trunc(quietArriveAtMs - nowMs) + 1_000))
+    : (!route.created && !routeBoundChanged
+      ? (operation && (
+        operation.kind === "fleet-duty" ||
+        operation.kind === "fleet-follow" ||
+        operation.kind === "fleet-attack" ||
+        operation.kind === "gang"
+      ) ? 10_000 : 30_000)
+      : TRAVEL_DELAY_MS);
+  return { delayMs: routeDelayMs };
 }
 
 // Returns null once the bot is docked at stationID; otherwise the next step.
@@ -1198,8 +1219,9 @@ async function travelToStation(operation, bot, stationID, store = OPERATION_STOR
         ? await store.blockDurable(operation, "blocked", route.error)
         : store.block(operation, "blocked", route.error);
     }
+    const routeBoundChanged = String(operation.routeTaskID ?? "").trim().toUpperCase() !== String(route.task.taskID ?? "").trim().toUpperCase();
     let pendingRouteSave = null;
-    if (operation.routeTaskID !== route.task.taskID) {
+    if (routeBoundChanged) {
       operation.routeTaskID = route.task.taskID;
       const risk = route.risk;
       const riskSummary = risk
@@ -1211,11 +1233,61 @@ async function travelToStation(operation, bot, stationID, store = OPERATION_STOR
     } else if (hasDurableStore && route.created) {
       pendingRouteSave = flushOperationTableDurable(TABLE);
     }
-    const pendingNav = require("./playerBotAutonomyRuntime").ensureNavigationTask(route.task.taskID);
-    if (pendingRouteSave) await Promise.all([pendingRouteSave, pendingNav]);
-    else await pendingNav;
-    return { delayMs: TRAVEL_DELAY_MS };
+    const nowMs = Date.now();
+    const quietArriveAtMs = Number(route.task && route.task.progress && route.task.progress.quiet && route.task.progress.quiet.arriveAtMs) || 0;
+    const quietFuture = quietArriveAtMs > nowMs;
+    const rawTaskTime = route.task && (route.task.updatedAt || route.task.createdAt);
+    const taskTimestampMs = typeof rawTaskTime === "number"
+      ? rawTaskTime
+      : (rawTaskTime ? Date.parse(String(rawTaskTime)) : NaN);
+    const routeTaskStale = !quietFuture && Number.isFinite(taskTimestampMs) && (nowMs - taskTimestampMs >= 60_000);
+    const needsNavEnsure = route.created === true || routeBoundChanged || routeTaskStale;
+    const pendingNav = needsNavEnsure
+      ? require("./playerBotAutonomyRuntime").ensureNavigationTask(route.task.taskID)
+      : null;
+    if (pendingRouteSave && pendingNav) await Promise.all([pendingRouteSave, pendingNav]);
+    else if (pendingRouteSave) await pendingRouteSave;
+    else if (pendingNav) await pendingNav;
+    const routeDelayMs = quietFuture
+      ? Math.max(TRAVEL_DELAY_MS, Math.min(10 * 60_000, Math.trunc(quietArriveAtMs - nowMs) + 1_000))
+      : (!route.created && !routeBoundChanged
+        ? (operation && (
+          operation.kind === "fleet-duty" ||
+          operation.kind === "fleet-follow" ||
+          operation.kind === "fleet-attack" ||
+          operation.kind === "gang"
+        ) ? 10_000 : 30_000)
+        : TRAVEL_DELAY_MS);
+    return { delayMs: routeDelayMs };
   }
+  if (operation && operation.routeTaskID) {
+    clearRouteTask(operation, { flush: false });
+  }
+  try {
+    const tasks = getTasks();
+    if (tasks && typeof tasks.cancelTask === "function") {
+      if (typeof tasks.findActiveRouteTask === "function") {
+        for (let guard = 0; guard < 4; guard += 1) {
+          const stale = tasks.findActiveRouteTask(bot.characterID);
+          if (!stale || !["queued", "leased"].includes(stale.status)) break;
+          if (Number(stale.payload && stale.payload.destinationSystemID) === currentSystemID) break;
+          tasks.cancelTask(stale.taskID, { flush: false });
+        }
+      } else if (typeof tasks.listTasks === "function") {
+        for (const task of tasks.listTasks({ limit: 100 }) || []) {
+          if (
+            task &&
+            task.kind === "playerbot.space.route" &&
+            ["queued", "leased"].includes(task.status) &&
+            Number(task.resourceOwnerCharacterID) === Number(bot.characterID) &&
+            Number(task.payload && task.payload.destinationSystemID) !== currentSystemID
+          ) {
+            tasks.cancelTask(task.taskID, { flush: false });
+          }
+        }
+      }
+    }
+  } catch (_) { /* task store unavailable in minimal mocks */ }
   const space = getSpace();
   if (dockedStationID) {
     // Out of sight the hop to a station in the same system is done on paper.
@@ -1850,6 +1922,7 @@ async function advanceMining(operation, bot) {
           }
           return { delayMs: 2_000 };
         }
+        delete operation._minerDefendZeroOffenseTicks;
         delete operation.incomingThreat;
         record(operation, "The attacker is gone; combat drones recalled and the miner goes back to its ore.");
         await (typeof saveOperationDurable === "function" ? saveOperationDurable : saveOperation)(operation);
@@ -1858,6 +1931,7 @@ async function advanceMining(operation, bot) {
       const fleeAt = typeof defense.fleeThreshold === "function"
         ? defense.fleeThreshold(bot.characterID) : defense.FLEE_TANK;
       if (defense.tankLeft(attached.entity) < fleeAt) {
+        delete operation._minerDefendZeroOffenseTicks;
         operation.incomingThreat.action = "retreat";
         operation.threatReturnStationID = minerEvacuationStation(operation, bot);
         operation.dangerousBelts = { ...(operation.dangerousBelts || {}), [String(operation.beltID)]: now };
@@ -1870,7 +1944,36 @@ async function advanceMining(operation, bot) {
       }
       space.stopMining(bot);
       delete operation.droneRecallWaitStartedAtMs;
-      defense.engage(bot, threatID);
+      const eng = defense.engage(bot, threatID);
+      let recallingMiningDrones = false;
+      try {
+        const combatRt = require("./playerBotCombatRuntime");
+        if (typeof combatRt.getControlledDrones === "function" && typeof combatRt.isCombatDroneType === "function") {
+          recallingMiningDrones = (combatRt.getControlledDrones(attached.scene, attached.entity.itemID) || [])
+            .some((drone) => drone && !combatRt.isCombatDroneType(drone.typeID));
+        }
+      } catch (_) { recallingMiningDrones = false; }
+      const engWeapons = Number(eng && eng.weapons) || 0;
+      const engDrones = Number(eng && eng.drones) || 0;
+      const engFighters = Number(eng && eng.fighters) || 0;
+      const engThrottled = Boolean(eng && (eng.throttled === true || eng.refreshed === false));
+      if (engWeapons > 0 || engDrones > 0 || engFighters > 0) {
+        operation._minerDefendZeroOffenseTicks = 0;
+      } else if (!recallingMiningDrones && !engThrottled) {
+        operation._minerDefendZeroOffenseTicks = (Number(operation._minerDefendZeroOffenseTicks) || 0) + 1;
+        if (operation._minerDefendZeroOffenseTicks >= 3) {
+          delete operation._minerDefendZeroOffenseTicks;
+          operation.incomingThreat.action = "retreat";
+          operation.threatReturnStationID = minerEvacuationStation(operation, bot);
+          operation.dangerousBelts = { ...(operation.dangerousBelts || {}), [String(operation.beltID)]: now };
+          if (typeof clearMiningEscortWait === "function") clearMiningEscortWait(operation);
+          operation.stage = "return";
+          record(operation, "Miner could not deploy weapons or combat drones against the attacker; pulling drones and warping out.");
+          defense.recallCombatDrones(bot);
+          await (typeof saveOperationDurable === "function" ? saveOperationDurable : saveOperation)(operation);
+          return { delayMs: STEP_DELAY_MS };
+        }
+      }
       return { delayMs: 2_000 };
     } else {
       const read = readMiningThreatScene(space, bot, threatID);
@@ -3898,8 +4001,7 @@ function isProtectedFittedSlot(item, fitting) {
 // slot swaps (e.g. AB + Shield Extender -> MWD + Scram + Web on Algos/Tristan)
 // never deadlock on occupied slots.
 function reconcileIncompatibleFittedModules(operation, bot, session, itemStore, fitting) {
-  if (!operation || operation.kind !== "upgrade" ||
-      (Array.isArray(operation.fitSlotPlan) && !operation.progressionFit)) {
+  if (!operation || operation.kind !== "upgrade") {
     return null;
   }
   const shipID = Number(session && session.shipID) || 0;
@@ -3914,6 +4016,7 @@ function reconcileIncompatibleFittedModules(operation, bot, session, itemStore, 
     const id = Number(typeID) || 0;
     if (id > 0) desired.set(id, (desired.get(id) || 0) + 1);
   }
+  if (!desired.size) return null;
   const fitted = itemStore.listCharacterItems(bot.characterID, { locationID: shipID })
     .filter((item) => fitting.isFittedModuleItem(item));
   const kept = new Map();
@@ -3924,7 +4027,7 @@ function reconcileIncompatibleFittedModules(operation, bot, session, itemStore, 
     let matchedID = 0;
     if ((kept.get(typeID) || 0) < (desired.get(typeID) || 0)) {
       matchedID = typeID;
-    } else if (operation.progressionFit && typeof isFitVariantMatch === "function") {
+    } else if (typeof isFitVariantMatch === "function") {
       for (const [baseID, wantCount] of desired) {
         if ((kept.get(baseID) || 0) < wantCount && isFitVariantMatch(baseID, typeID)) {
           matchedID = baseID;
@@ -4781,7 +4884,13 @@ function nextShipUpgrade(bot, role = "mining", options = {}) {
       if (!refitCandidate) return null;
       const compatRefit = adapt(refitCandidate);
       const usableRefit = compatRefit && (typeof canPickRung === "function" ? canPickRung : canUseRung)(bot, compatRefit);
-      return usableRefit ? { ...compatRefit, replenishOnly: true, minBalance: 0 } : null;
+      if (!usableRefit) return null;
+      const refitPlan = { ...compatRefit, replenishOnly: true, minBalance: 0 };
+      if (typeof computeReplenishLocalCoverage === "function" &&
+          !(Number(computeReplenishLocalCoverage(bot, refitPlan, 0).totalMissingAfterShip) > 0)) {
+        return null;
+      }
+      return refitPlan;
     }
     if (currentHull && typeof isRefittableActiveHull === "function" && isRefittableActiveHull(currentHull) &&
         !(typeof isRefitBackedOff === "function" && isRefitBackedOff(bot.characterID, currentHull)) &&
@@ -4793,7 +4902,11 @@ function nextShipUpgrade(bot, role = "mining", options = {}) {
         const compatRefit = adapt(refitCandidate);
         const usableRefit = compatRefit && (typeof canPickRung === "function" ? canPickRung : canUseRung)(bot, compatRefit);
         if (usableRefit) {
-          return { ...compatRefit, replenishOnly: true, minBalance: 0 };
+          const refitPlan = { ...compatRefit, replenishOnly: true, minBalance: 0 };
+          if (typeof computeReplenishLocalCoverage !== "function" ||
+              Number(computeReplenishLocalCoverage(bot, refitPlan, 0).totalMissingAfterShip) > 0) {
+            return refitPlan;
+          }
         }
       }
     }
@@ -4862,7 +4975,11 @@ function nextShipUpgrade(bot, role = "mining", options = {}) {
         const compatRefit = adapt(refitCandidate);
         const usableRefit = compatRefit && (typeof canPickRung === "function" ? canPickRung : canUseRung)(bot, compatRefit);
         if (usableRefit) {
-          return { ...compatRefit, replenishOnly: true, minBalance: 0 };
+          const refitPlan = { ...compatRefit, replenishOnly: true, minBalance: 0 };
+          if (typeof computeReplenishLocalCoverage !== "function" ||
+              Number(computeReplenishLocalCoverage(bot, refitPlan, 0).totalMissingAfterShip) > 0) {
+            return refitPlan;
+          }
         }
       }
     }
@@ -5256,7 +5373,15 @@ function shipMatchesRungModules(fitted, fitting, rung) {
     if (count <= 0) {
       // Accept graceful T2->T1 substituted modules as well.
       const fallbacks = (typeof fitDoctrines === "function" && fitDoctrines()?.progression?.MODULE_SUBSTITUTIONS?.[Number(typeID)]) || [];
-      const subID = fallbacks.find((altID) => (fittedCounts.get(Number(altID)) || 0) > 0);
+      let subID = fallbacks.find((altID) => (fittedCounts.get(Number(altID)) || 0) > 0);
+      if (!subID && typeof isFitVariantMatch === "function") {
+        for (const [fittedID, remaining] of fittedCounts) {
+          if (remaining > 0 && isFitVariantMatch(typeID, fittedID)) {
+            subID = fittedID;
+            break;
+          }
+        }
+      }
       if (!subID) return false;
       const subCandidates = fitted.filter((item) => Number(item.typeID) === Number(subID));
       count = fittedCounts.get(Number(subID)) || 0;
@@ -6484,7 +6609,10 @@ async function advanceUpgrade(operation, bot) {
       .filter((item) => fitting.isFittedModuleItem(item))
       .map((item) => Number(item.typeID));
     for (const typeID of operation.moduleTypeIDs) {
-      const index = finalModules.indexOf(Number(typeID));
+      let index = finalModules.indexOf(Number(typeID));
+      if (index < 0 && typeof isFitVariantMatch === "function") {
+        index = finalModules.findIndex((fittedID) => isFitVariantMatch(typeID, fittedID));
+      }
       if (index < 0) return failFit("holding", `Module ${typeID} is not fitted on ${operation.name}.`);
       finalModules.splice(index, 1);
     }
@@ -6495,7 +6623,10 @@ async function advanceUpgrade(operation, bot) {
       // moved to, or (fitted by an earlier attempt) in any slot of its kind.
       const unclaimed = placed.slice();
       const claim = (planned, test) => {
-        const index = unclaimed.findIndex((item) => Number(item.typeID) === Number(planned.typeID) && test(item));
+        let index = unclaimed.findIndex((item) => Number(item.typeID) === Number(planned.typeID) && test(item));
+        if (index < 0 && typeof isFitVariantMatch === "function") {
+          index = unclaimed.findIndex((item) => isFitVariantMatch(planned.typeID, item.typeID) && test(item));
+        }
         if (index < 0) return false;
         unclaimed.splice(index, 1);
         return true;
@@ -6699,7 +6830,17 @@ async function advanceUpgrade(operation, bot) {
         if (rearmed && rearmed.rearmed) record(operation, rearmed.message);
       }
     } catch (_) { /* best-effort post-fit rearm */ }
-    clearRefitFailure(bot.characterID, operation.hullTypeID);
+    if (
+      operation.replenishOnly === true &&
+      fittedNow === 0 &&
+      Number(operation.spent) === 0 &&
+      typeof hasRoleShipFit === "function" &&
+      !hasRoleShipFit(bot, operation.role, { allowPartialDrones: true, ignoreStyle: true })
+    ) {
+      noteRefitFailure(bot.characterID, operation.hullTypeID);
+    } else {
+      clearRefitFailure(bot.characterID, operation.hullTypeID);
+    }
     // Load the guns and launchers from the cargo, as a pilot does before undocking.
     try { require("./playerBotCombatRangeRuntime").loadEmptyWeapons(bot, session, shipID); } catch (_) { /* loaded in space instead */ }
     try { if (typeof fitDoctrines === "function") fitDoctrines()?.prepareDockedAfterFit(bot, session, shipID); } catch (_) {}
@@ -7751,18 +7892,20 @@ async function reconcileLegacyPIExportAttempt(operation, dependencies = {}) {
 
 async function reconcileLegacyPIExportReviews() {
   const summary = { checked: 0, recovered: 0, refundedISK: 0, skipped: 0 };
-  for (const operation of listOperations()) {
-    if (!operation || operation.kind !== "pi-collect" || operation.status !== "review" ||
-        !operation.exportAttempt || operation.exportAttempt.operationKey) continue;
-    const historyText = [operation.lastError,
-      ...(Array.isArray(operation.history) ? operation.history.map((entry) => entry && entry.message) : [])]
+  const records = typeof listOperationRecords === "function" ? listOperationRecords() : listOperations();
+  for (const record of records) {
+    if (!record || record.kind !== "pi-collect" || record.status !== "review" ||
+        !record.exportAttempt || record.exportAttempt.operationKey) continue;
+    const historyText = [record.lastError,
+      ...(Array.isArray(record.history) ? record.history.map((entry) => entry && entry.message) : [])]
       .filter(Boolean).join("\n");
     if (!historyText.includes("storedLaunchID is not defined")) continue;
     summary.checked += 1;
-    if (runningBots.has(Number(operation.characterID))) {
+    if (runningBots.has(Number(record.characterID))) {
       summary.skipped += 1;
       continue;
     }
+    const operation = getOperation(record.characterID) || record;
     const result = await reconcileLegacyPIExportAttempt(operation);
     if (!result.recovered) {
       summary.skipped += 1;
@@ -10340,7 +10483,13 @@ function startCapsuleRecovery(botQuery, options = {}) {
       message: `${bot.characterName} has no skill-eligible replacement hull on the ${role} ladder.` };
   }
   const balance = Number(require("../account/walletState").getCharacterWallet(bot.characterID)?.balance) || 0;
-  const requiredRecoveryBalance = getRequiredUpgradeBalance(rung, bot);
+  const requiredRecoveryBalance = typeof getPlanningUpgradeBalance === "function"
+    ? getPlanningUpgradeBalance(rung, bot)
+    : getRequiredUpgradeBalance(rung, bot);
+  if (!Number.isFinite(requiredRecoveryBalance)) {
+    return { success: false, deferred: true,
+      message: `${bot.characterName}'s capsule recovery pricing snapshot is warming; retrying next pass.` };
+  }
   if (balance < requiredRecoveryBalance) {
     return { success: false, deferred: true,
       message: `${bot.characterName} needs ${requiredRecoveryBalance.toLocaleString("en-US")} ISK for capsule recovery; wallet has ${balance.toFixed(2)} ISK.` };
@@ -10365,7 +10514,33 @@ function startCapsuleRecovery(botQuery, options = {}) {
     }
   }
 
-  const marketStationID = findCapsuleRecoveryStation(bot, rung) || findUpgradeMarketStation(bot, rung);
+  let marketStationID = 0;
+  let plannedStation = undefined;
+  if (options && typeof options.planMarketStation === "function") {
+    plannedStation = options.planMarketStation(bot, rung);
+  } else {
+    try {
+      const director = require("./playerBotDirectorRuntime");
+      if (director && typeof director.planDirectorUpgradeStation === "function") {
+        plannedStation = director.planDirectorUpgradeStation(bot, rung, module.exports);
+      }
+    } catch (_) { plannedStation = undefined; }
+    if (plannedStation === undefined) {
+      let economyForRecovery = null;
+      try { economyForRecovery = require("./playerBotEconomyRuntime"); } catch (_) { economyForRecovery = null; }
+      if (economyForRecovery && typeof economyForRecovery.getUpgradePlanningCandidates === "function") {
+        const plannedCandidates = economyForRecovery.getUpgradePlanningCandidates(getUpgradePackageNeeds(rung));
+        plannedStation = plannedCandidates === null ? null : findUpgradeMarketStation(bot, rung, plannedCandidates);
+      }
+    }
+  }
+  if (plannedStation === null) {
+    return { success: false, deferred: true,
+      message: `${bot.characterName}'s capsule recovery market station snapshot is warming; retrying next pass.` };
+  }
+  marketStationID = normalizePositiveInteger(plannedStation) ||
+    findCapsuleRecoveryStation(bot, rung) ||
+    findUpgradeMarketStation(bot, rung);
   if (!normalizePositiveInteger(marketStationID)) {
     return { success: false, deferred: true,
       message: `${bot.characterName} has no reachable non-Jita market for the ${rung.name} recovery hull.` };
@@ -10664,8 +10839,10 @@ function reconcileUncertainUpgradePurchase(operation, bot) {
 
 function reconcilePendingUpgradePurchases() {
   const summary = { confirmedPurchases: 0, retriedRefundedPurchases: 0, retriedNoEffectPurchases: 0, unresolvedPurchases: 0 };
-  for (const operation of listOperations()) {
-    if (operation.status !== "review" || !operation.pending || operation.pending.action !== "buy") continue;
+  const records = typeof listOperationRecords === "function" ? listOperationRecords() : listOperations();
+  for (const record of records) {
+    if (!record || record.status !== "review" || !record.pending || record.pending.action !== "buy") continue;
+    const operation = getOperation(record.characterID) || record;
     const bot = resolveBotByID(operation.characterID);
     if (!bot) {
       summary.unresolvedPurchases += 1;

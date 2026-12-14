@@ -956,9 +956,9 @@ function activeWorkCharacterIDs() {
 // the arrival watcher all read it.
 const WORK_SPLIT_TTL_MS = 15_000;
 let workSplit = null;
-function splitWork(watched = null) {
+function splitWork(watched = null, players = null) {
   const now = Date.now();
-  if (!watched && workSplit && now - workSplit.at < WORK_SPLIT_TTL_MS) return workSplit;
+  if (!watched && !players && workSplit && now - workSplit.at < WORK_SPLIT_TTL_MS) return workSplit;
   const operations = require("./playerBotOperationRecords").listReadOnlyActiveOperations(require("./playerBotOperationRuntime"));
   const cycleRuntime = require("./playerBotIndustryCycleRuntime");
   const cycles = typeof cycleRuntime.listActiveCycleRecords === "function" ? cycleRuntime.listActiveCycleRecords() : cycleRuntime.listActiveCycles();
@@ -976,18 +976,29 @@ function splitWork(watched = null) {
   }
   let seen = watched;
   if (!seen) { try { seen = require("./playerBotQuietTravelRuntime").watchedSystems(); } catch (_) { seen = new Set(); } }
+  let seenPlayers = players;
+  if (!seenPlayers) {
+    if (watched) {
+      seenPlayers = watched;
+    } else {
+      try {
+        const qt = require("./playerBotQuietTravelRuntime");
+        seenPlayers = typeof qt.playerSystems === "function" ? qt.playerSystems() : seen;
+      } catch (_) { seenPlayers = seen; }
+    }
+  }
   const dormancy = require("./playerBotDormancyRuntime");
   const live = new Set();
   const sleeping = new Map(); // characterID -> sleep
   for (const [id, row] of byID) {
     let sleep = null;
     if (directorProcessOwnsWork()) {
-      try { sleep = dormancy.check(id, { ...row, watched: seen }); } catch (_) { sleep = null; }
+      try { sleep = dormancy.check(id, { ...row, watched: seen, players: seenPlayers }); } catch (_) { sleep = null; }
     }
     if (sleep) sleeping.set(id, sleep); else live.add(id);
   }
   const split = { at: now, live, sleeping, all: new Set(byID.keys()) };
-  if (!watched) workSplit = split;
+  if (!watched && !players) workSplit = split;
   return split;
 }
 
@@ -2748,11 +2759,16 @@ function checkArrivals() {
   if (!started || !directorProcessOwnsWork()) return;
   if (overrideOn()) { if (actorSessions.size) parkAllForOverride(); return; }
   try {
-    // Re-split the work only when the watched area changed (or the cache ran
-    // out): it reads every running job.
+    // Re-split the work only when the watched area or real player systems
+    // changed (or the cache ran out): it reads every running job.
     let watched = new Set();
-    try { watched = require("./playerBotQuietTravelRuntime").watchedSystems(); } catch (_) { watched = new Set(); }
-    const key = [...watched].sort((a, b) => a - b).join(",");
+    let seenPlayers = new Set();
+    try {
+      const qt = require("./playerBotQuietTravelRuntime");
+      watched = qt.watchedSystems();
+      seenPlayers = typeof qt.playerSystems === "function" ? qt.playerSystems() : watched;
+    } catch (_) { watched = new Set(); seenPlayers = new Set(); }
+    const key = `${[...watched].sort((a, b) => a - b).join(",")}|${[...seenPlayers].sort((a, b) => a - b).join(",")}`;
     if (key !== lastWatchedKey) { lastWatchedKey = key; invalidateWorkSplit(); }
     const split = splitWork();
     let woken = 0;
@@ -2769,6 +2785,83 @@ function checkArrivals() {
     const systems = playerSystemIDs();
     const arrived = [...systems].some((systemID) => !lastPlayerSystems.has(systemID));
     lastPlayerSystems = systems;
+    if (arrived) {
+      try {
+        const wakeSystems = new Set(seenPlayers);
+        for (const systemID of systems) wakeSystems.add(systemID);
+        if ([...systems].some((systemID) => !seenPlayers.has(systemID))) {
+          try {
+            const qt = require("./playerBotQuietTravelRuntime");
+            const sessionRegistry = spaceSessionRegistryRef || (spaceSessionRegistryRef = require("../chat/sessionRegistry"));
+            if (typeof qt.playerSystems === "function" && typeof sessionRegistry.getSessions === "function") {
+              for (const systemID of qt.playerSystems(sessionRegistry.getSessions()) || []) {
+                wakeSystems.add(systemID);
+              }
+            }
+          } catch (_) { /* keep wakeSystems */ }
+        }
+        const taskRuntime = require("./playerBotTaskRuntime");
+        const queuedRoutes = typeof taskRuntime.listQueuedTasksOfKind === "function"
+          ? taskRuntime.listQueuedTasksOfKind("playerbot.space.route")
+          : (typeof taskRuntime.listTasks === "function"
+            ? (taskRuntime.listTasks({ status: "queued", limit: 2000 }) || []).filter((task) => task && task.kind === "playerbot.space.route")
+            : []);
+        const matchingTaskIDs = [];
+        for (const task of queuedRoutes || []) {
+          const quiet = task && task.progress && task.progress.quiet;
+          if (!quiet || quiet.jump === true || !Array.isArray(quiet.path) || !quiet.path.length) continue;
+          if (!quiet.path.some((systemID) => wakeSystems.has(Number(systemID)))) continue;
+          const taskID = String(task.taskID || "").trim().toUpperCase();
+          if (taskID) matchingTaskIDs.push(taskID);
+        }
+        if (matchingTaskIDs.length) {
+          const autonomy = require("./playerBotAutonomyRuntime");
+          const boundedTaskIDs = matchingTaskIDs.slice(0, WAKES_PER_CHECK);
+          if (typeof autonomy.wakeNavigationTask === "function") {
+            for (const taskID of boundedTaskIDs) {
+              Promise.resolve(autonomy.wakeNavigationTask(taskID, { immediate: true })).catch(() => {});
+            }
+          } else {
+            let scheduler = typeof autonomy.getBoundDurableScheduler === "function"
+              ? autonomy.getBoundDurableScheduler()
+              : null;
+            if (!scheduler) {
+              try { scheduler = require("../scheduler/durableScheduler"); } catch (_) { scheduler = null; }
+            }
+            const navJobType = autonomy.NAVIGATION_JOB_TYPE || "playerbots.navigation.step";
+            const matchSet = new Set(boundedTaskIDs);
+            const dueAtMs = Date.now() + 250;
+            if (scheduler && typeof scheduler.list === "function" && typeof scheduler.wakeEarlier === "function") {
+              Promise.resolve(scheduler.list({ type: navJobType, states: ["scheduled", "running"] }))
+                .then((jobs) => {
+                  const sorted = (Array.isArray(jobs) ? jobs : [])
+                    .filter((job) => job && job.type === navJobType && ["scheduled", "running"].includes(job.state))
+                    .sort((left, right) => (Number(left.dueAtMs) || 0) - (Number(right.dueAtMs) || 0));
+                  const wokenTasks = new Set();
+                  for (const job of sorted) {
+                    const jobTaskID = String(job.payload && job.payload.taskID || "").trim().toUpperCase();
+                    if (!matchSet.has(jobTaskID) || wokenTasks.has(jobTaskID)) continue;
+                    wokenTasks.add(jobTaskID);
+                    Promise.resolve(scheduler.wakeEarlier(job.jobID, dueAtMs, { urgent: true })).catch(() => {});
+                  }
+                  if (typeof autonomy.ensureNavigationTask === "function") {
+                    for (const taskID of matchSet) {
+                      if (!wokenTasks.has(taskID)) {
+                        Promise.resolve(autonomy.ensureNavigationTask(taskID, dueAtMs)).catch(() => {});
+                      }
+                    }
+                  }
+                })
+                .catch(() => {});
+            } else if (typeof autonomy.ensureNavigationTask === "function") {
+              for (const taskID of matchSet) {
+                Promise.resolve(autonomy.ensureNavigationTask(taskID, dueAtMs)).catch(() => {});
+              }
+            }
+          }
+        }
+      } catch (_) { /* quiet-transit nav wake is best-effort */ }
+    }
     // Nobody online: bot steps may use more of each game-loop turn
     // (EVEJS_SCHEDULER_IDLE_ENTRY_BUDGET_MS, default 100 ms; 0 keeps the normal budget).
     try {

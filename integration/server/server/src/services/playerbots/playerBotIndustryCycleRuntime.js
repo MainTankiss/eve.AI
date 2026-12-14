@@ -1055,8 +1055,9 @@ async function stepTravel(cycle, bot) {
     const canSaveDurable = typeof saveCycleDurable === "function";
     const route = ensureRouteTask(cycle, bot, canSaveDurable ? { flush: false } : undefined);
     if (route.error) return block(cycle, "blocked", route.error);
+    const routeBoundChanged = String(cycle.routeTaskID ?? "").trim().toUpperCase() !== String(route.task.taskID ?? "").trim().toUpperCase();
     let pendingRouteSave = null;
-    if (cycle.routeTaskID !== route.task.taskID) {
+    if (routeBoundChanged) {
       cycle.routeTaskID = route.task.taskID;
       const risk = route.risk;
       const riskSummary = risk
@@ -1068,10 +1069,25 @@ async function stepTravel(cycle, bot) {
     } else if (canSaveDurable && route.created && typeof flushCycleTableDurable === "function") {
       pendingRouteSave = flushCycleTableDurable();
     }
-    const pendingNav = require("./playerBotAutonomyRuntime").ensureNavigationTask(route.task.taskID);
-    if (pendingRouteSave) await Promise.all([pendingRouteSave, pendingNav]);
-    else await pendingNav;
-    return { delayMs: TRAVEL_DELAY_MS };
+    const nowMs = Date.now();
+    const quietArriveAtMs = Number(route.task && route.task.progress && route.task.progress.quiet && route.task.progress.quiet.arriveAtMs) || 0;
+    const quietFuture = quietArriveAtMs > nowMs;
+    const rawTaskTime = route.task && (route.task.updatedAt || route.task.createdAt);
+    const taskTimestampMs = typeof rawTaskTime === "number"
+      ? rawTaskTime
+      : (rawTaskTime ? Date.parse(String(rawTaskTime)) : NaN);
+    const routeTaskStale = !quietFuture && Number.isFinite(taskTimestampMs) && (nowMs - taskTimestampMs >= 60_000);
+    const needsNavEnsure = route.created === true || routeBoundChanged || routeTaskStale;
+    const pendingNav = needsNavEnsure
+      ? require("./playerBotAutonomyRuntime").ensureNavigationTask(route.task.taskID)
+      : null;
+    if (pendingRouteSave && pendingNav) await Promise.all([pendingRouteSave, pendingNav]);
+    else if (pendingRouteSave) await pendingRouteSave;
+    else if (pendingNav) await pendingNav;
+    const routeDelayMs = quietFuture
+      ? Math.max(TRAVEL_DELAY_MS, Math.min(10 * 60_000, Math.trunc(quietArriveAtMs - nowMs) + 1_000))
+      : (!route.created && !routeBoundChanged ? 30_000 : TRAVEL_DELAY_MS);
+    return { delayMs: routeDelayMs };
   }
 
   const space = getSpace();
@@ -2706,7 +2722,7 @@ function retireCycleForRemovedPilot(characterID, reason = "The pilot was removed
 
 module.exports = {
   retireCycleForRemovedPilot,
-  _testing: { saveCycle, stepPlan, prewarmIndustryCandidates, clearIndustryEvalCache: () => industryEvalCache.clear(), stepSell, stepJitaRun, stepAcquireMaterials, planMaterialInput, settlePendingPurchase,
+  _testing: { saveCycle, stepTravel, stepPlan, prewarmIndustryCandidates, clearIndustryEvalCache: () => industryEvalCache.clear(), stepSell, stepJitaRun, stepAcquireMaterials, planMaterialInput, settlePendingPurchase,
     reconcilePendingListing, pendingListingNoEffectFingerprint, confirmPendingListingNoEffect, finish,
     readBestJitaSeedQuote },
   DEFAULT_MARKET_STATION_ID,

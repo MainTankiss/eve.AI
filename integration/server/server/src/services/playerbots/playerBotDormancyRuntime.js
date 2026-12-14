@@ -50,6 +50,10 @@ const deps = {
   tasks: lazy("./playerBotTaskRuntime"),
   industry: lazy("../industry/industryRuntimeState"),
   watched: () => require("./playerBotQuietTravelRuntime").watchedSystems(),
+  players: () => {
+    const qt = require("./playerBotQuietTravelRuntime");
+    return typeof qt.playerSystems === "function" ? qt.playerSystems() : qt.watchedSystems();
+  },
 };
 
 function positive(value) {
@@ -77,25 +81,31 @@ function quietTrip(work) {
   } catch (_) { return null; }
 }
 
-// How a piece of work sleeps: { wakeAtMs, systemIDs } (wakeAtMs 0 = at its
-// next scheduled step), or null when it needs a session now.
+// How a piece of work sleeps: { wakeAtMs, systemIDs, checkMode } (wakeAtMs 0 =
+// at its next scheduled step), or null when it needs a session now.
 function sleepOf(work, systemID) {
   if (!work || work.pending) return null;
-  if (work.status === "holding") return { wakeAtMs: 0, systemIDs: [systemID], hold: true };
+  if (work.status === "holding") return { wakeAtMs: 0, systemIDs: [systemID], hold: true, checkMode: "none" };
   // A fleet pilot's paper share of its FC's simulated trip sleeps like a sim.
   const sim = work.simTrip || work.simSite || work.simCollect || work.paperShare;
   if (sim && Number(sim.endsAt) > 0) {
-    return { wakeAtMs: Number(sim.endsAt), systemIDs: [positive(work.targetSystemID || work.missionSystemID) || systemID] };
+    return { wakeAtMs: Number(sim.endsAt), systemIDs: [positive(work.targetSystemID || work.missionSystemID) || systemID], checkMode: "watched" };
   }
-  if (work.simHop && Number(work.simHop.arriveAt) > 0) return { wakeAtMs: Number(work.simHop.arriveAt), systemIDs: [systemID] };
+  if (work.simHop && Number(work.simHop.arriveAt) > 0) return { wakeAtMs: Number(work.simHop.arriveAt), systemIDs: [systemID], checkMode: "watched" };
   if (work.stage === "manufacturing" && positive(work.jobID)) {
     let endMs = 0;
     try { endMs = filetimeToMs((deps.industry().getJobByID(positive(work.jobID)) || {}).endDate); } catch (_) { endMs = 0; }
-    if (endMs > 0) return { wakeAtMs: endMs, systemIDs: [systemID] };
+    if (endMs > 0) return { wakeAtMs: endMs, systemIDs: [systemID], checkMode: "none" };
     return null;
   }
   const quiet = quietTrip(work);
-  if (quiet) return { wakeAtMs: Number(quiet.arriveAtMs), systemIDs: [systemID, ...(quiet.path || []).map(positive)] };
+  if (quiet) {
+    return {
+      wakeAtMs: Number(quiet.arriveAtMs),
+      systemIDs: [systemID, ...(quiet.path || []).map(positive)],
+      checkMode: quiet.jump === true ? "none" : "players",
+    };
+  }
   return null;
 }
 
@@ -130,17 +140,17 @@ function napOf(id, work, systemID, now = Date.now()) {
   if (!wakeAtMs) {
     // Since a restart: asleep until the first step, which the step job's
     // own time decides (wake 0).
-    if (!stepped.has(id) && now - bootedAtMs < bootNapMs()) return { wakeAtMs: 0, systemIDs: [systemID], nap: true };
+    if (!stepped.has(id) && now - bootedAtMs < bootNapMs()) return { wakeAtMs: 0, systemIDs: [systemID], nap: true, checkMode: "watched" };
     return null;
   }
   // The step clears the nap when it runs; until then the pilot stays asleep,
   // even past the expected time (the scheduler is running late).
   if (wakeAtMs + NAP_GRACE_MS <= now) { naps.delete(id); return null; }
-  return { wakeAtMs: wakeAtMs > now + 1_000 ? wakeAtMs : 0, systemIDs: [systemID], nap: true };
+  return { wakeAtMs: wakeAtMs > now + 1_000 ? wakeAtMs : 0, systemIDs: [systemID], nap: true, checkMode: "watched" };
 }
 
 // Whether a pilot's current work can sleep now, and until when.
-function check(characterID, { operation = null, cycle = null, record = null, watched = null } = {}) {
+function check(characterID, { operation = null, cycle = null, record = null, watched, players } = {}) {
   const id = positive(characterID);
   if (!id || (!operation && !cycle)) return null;
   let character = record;
@@ -155,9 +165,28 @@ function check(characterID, { operation = null, cycle = null, record = null, wat
   const sleeps = [operation, cycle].filter(Boolean).map((work) => sleepOf(work, systemID) || napOf(id, work, systemID));
   // Every running piece must be able to sleep.
   if (!sleeps.length || sleeps.some((sleep) => !sleep)) return null;
-  const seen = watched || deps.watched();
+  let seenWatched = null;
+  let seenPlayers = null;
+  for (const sleep of sleeps) {
+    const mode = sleep.checkMode || "watched";
+    if (mode === "none") continue;
+    const ids = (sleep.systemIDs || []).filter(Boolean);
+    if (!ids.length) continue;
+    if (mode === "players") {
+      if (!seenPlayers) {
+        seenPlayers = players != null
+          ? players
+          : (watched != null ? watched : deps.players());
+      }
+      if (seenPlayers && ids.some((system) => seenPlayers.has(system))) return null;
+    } else {
+      if (!seenWatched) {
+        seenWatched = watched != null ? watched : deps.watched();
+      }
+      if (seenWatched && ids.some((system) => seenWatched.has(system))) return null;
+    }
+  }
   const systemIDs = [...new Set(sleeps.flatMap((sleep) => sleep.systemIDs).filter(Boolean))];
-  if (systemIDs.some((system) => seen.has(system))) return null;
   const timed = sleeps.filter((sleep) => sleep.wakeAtMs > 0).map((sleep) => sleep.wakeAtMs);
   const hold = sleeps.some((sleep) => sleep.hold);
   const napOnly = sleeps.every((sleep) => sleep.nap);
