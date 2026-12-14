@@ -693,7 +693,8 @@ function stepInner(bot, targetEntityID, options = {}) {
     if (idle.length) {
       try { deps.drones().commandEngage(attached.session, idle.map((drone) => Number(drone.itemID)), targetID); } catch (_) { /* retried */ }
     }
-    const movement = maneuver(bot, attached, targetID, orbit, distance);
+    const hasCombatAction = fired > 0 || drones.length > 0 || fighters > 0 || role === "tackle" || role === "ewar" || role === "logistics";
+    const movement = hasCombatAction ? maneuver(bot, attached, targetID, orbit, distance) : null;
     return { handled: fired > 0 || drones.length > 0 || fighters > 0 || role === "tackle" || role === "ewar", role, orbit, movement, fired, drones: drones.length, fighters };
   } catch (_) {
     return { handled: false };

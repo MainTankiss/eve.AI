@@ -209,13 +209,18 @@ function getCurriculumForBot(bot, options = {}) {
   return frozen;
 }
 
+function readCharacterRecord(charState, characterID) {
+  const reader = charState && (charState.peekCharacterRecord || charState.readSharedCharacterRecord || charState.getCharacterRecord);
+  return typeof reader === "function" ? reader(characterID) : null;
+}
+
 function allocateAvailableSpToSkills(characterID, bot, options = {}) {
   const charState = require("../character/characterState");
   const skillState = require("../skills/skillState");
   const math = require("../skills/training/skillTrainingMath");
   const reg = require("../inventory/itemTypeRegistry");
 
-  const record = charState.getCharacterRecord(characterID);
+  const record = readCharacterRecord(charState, characterID);
   if (!record) return { levelsTrained: 0, spAllocated: 0, remainingGoals: 0 };
 
   let freeSp = Math.max(0, Math.trunc(Number(record.freeSkillPoints) || 0));
@@ -395,8 +400,7 @@ function tickPilotSkillEvolution(bot, options = {}) {
   lastCheckedAt.set(characterID, now);
 
   const charState = require("../character/characterState");
-  const readChar = charState.peekCharacterRecord || charState.readSharedCharacterRecord || charState.getCharacterRecord;
-  const record = readChar(characterID);
+  const record = readCharacterRecord(charState, characterID);
   if (!record) return null;
   const stationID = Number(record.stationID || record.structureID) || 0;
   if (!stationID) return null;

@@ -74,6 +74,7 @@ function defaultDeps() {
     log: () => load("utils/logger"),
     store: defaultStore,
     hangars: () => require("./playerBotCorpHangarRuntime"),
+    tasks: () => require("./playerBotTaskRuntime"),
   };
 }
 
@@ -359,6 +360,59 @@ function transferStacks(operation, stacks, target, kit) {
   return { units, failure };
 }
 
+function resolveStationSystemID(stationID, corporationID) {
+  const id = positive(stationID);
+  if (!id) return 0;
+  try {
+    const worldData = load("space/worldData");
+    const station = worldData && typeof worldData.getStationByID === "function"
+      ? worldData.getStationByID(id)
+      : null;
+    const sysID = positive(station && station.solarSystemID);
+    if (sysID) return sysID;
+  } catch (_) { /* ignore */ }
+  try {
+    const structureState = load("services/structure/structureState");
+    const structure = structureState && typeof structureState.getStructureByID === "function"
+      ? structureState.getStructureByID(id, { refresh: false })
+      : null;
+    const sysID = positive(structure && structure.solarSystemID);
+    if (sysID) return sysID;
+  } catch (_) { /* ignore */ }
+  try {
+    const depot = corporationID ? resolveDepot(corporationID) : null;
+    if (depot && positive(depot.stationID) === id) return positive(depot.systemID);
+  } catch (_) { /* ignore */ }
+  return 0;
+}
+
+function clearStaleRouteTaskForStation(operation, stationID, currentSystemID = 0) {
+  if (!operation || !operation.routeTaskID) return;
+  const targetSystemID = resolveStationSystemID(stationID, positive(operation.corporationID));
+  try {
+    const tasks = typeof state.deps.tasks === "function"
+      ? state.deps.tasks()
+      : require("./playerBotTaskRuntime");
+    const task = tasks && typeof tasks.getTask === "function"
+      ? tasks.getTask(operation.routeTaskID)
+      : null;
+    const taskDestSystemID = positive(task && task.payload && task.payload.destinationSystemID);
+    if (
+      task &&
+      ["queued", "leased"].includes(task.status) &&
+      targetSystemID > 0 &&
+      taskDestSystemID === targetSystemID &&
+      positive(currentSystemID) !== targetSystemID
+    ) {
+      return;
+    }
+    if (task && ["queued", "leased"].includes(task.status) && typeof tasks.cancelTask === "function") {
+      tasks.cancelTask(task.taskID, { flush: false });
+    }
+  } catch (_) { /* task store unavailable in minimal mocks */ }
+  operation.routeTaskID = null;
+}
+
 async function advance(operation, bot, kit) {
   const inventory = kit.inventory;
   const depotID = positive(operation.depositStationID);
@@ -405,6 +459,7 @@ async function advance(operation, bot, kit) {
   }
 
   if (carried.length) {
+    clearStaleRouteTaskForStation(operation, depotID, positive(character.solarSystemID));
     const step = await kit.travelToStation(operation, bot, depotID);
     return step || { delayMs: kit.STEP_DELAY_MS };
   }

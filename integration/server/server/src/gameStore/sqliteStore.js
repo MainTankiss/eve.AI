@@ -1102,21 +1102,49 @@ function ensureSqlTable(table) {
 // statement, and what the view stores and reads back is unchanged. A change-aware
 // table (dungeon instances) also gets digests of the row's parts, so its triggers
 // skip the parts that did not change.
+const DEFAULT_READ_STMT_CACHE_MAX = 24;
+const DEFAULT_WRITE_STMT_CACHE_MAX = 16;
+
+function readStatementCacheMax() {
+  return Math.max(
+    4,
+    Math.trunc(Number(process.env.EVEJS_SQLITE_READ_STMT_CACHE_MAX) || DEFAULT_READ_STMT_CACHE_MAX),
+  );
+}
+
+function writeStatementCacheMax() {
+  return Math.max(
+    4,
+    Math.trunc(Number(process.env.EVEJS_SQLITE_WRITE_STMT_CACHE_MAX) || DEFAULT_WRITE_STMT_CACHE_MAX),
+  );
+}
+
+function touchStatementLru(cache, key, statement, maxEntries) {
+  if (cache.has(key)) {
+    cache.delete(key);
+  }
+  cache.set(key, statement);
+  while (cache.size > maxEntries) {
+    const oldestKey = cache.keys().next().value;
+    if (oldestKey === undefined) break;
+    cache.delete(oldestKey);
+  }
+  return statement;
+}
+
 function getUpsertStatement(table) {
-  if (!upsertStatements.has(table)) {
-    upsertStatements.set(
-      table,
-      requireDb().prepare(
-        sharedSchema && TYPED_TABLES.has(table)
-          ? hasSubtreeDigests(table)
-            ? `INSERT INTO "${table}"(key, json, subtree_digests) VALUES (?, jsonb(?), jsonb(?))`
-            : `INSERT INTO "${table}"(key, json) VALUES (?, jsonb(?))`
-          : `INSERT INTO "${table}"(key, json) VALUES (?, ?)
-             ON CONFLICT(key) DO UPDATE SET json = excluded.json`,
-      ),
+  let statement = upsertStatements.get(table);
+  if (!statement) {
+    statement = requireDb().prepare(
+      sharedSchema && TYPED_TABLES.has(table)
+        ? hasSubtreeDigests(table)
+          ? `INSERT INTO "${table}"(key, json, subtree_digests) VALUES (?, jsonb(?), jsonb(?))`
+          : `INSERT INTO "${table}"(key, json) VALUES (?, jsonb(?))`
+        : `INSERT INTO "${table}"(key, json) VALUES (?, ?)
+           ON CONFLICT(key) DO UPDATE SET json = excluded.json`,
     );
   }
-  return upsertStatements.get(table);
+  return touchStatementLru(upsertStatements, table, statement, writeStatementCacheMax());
 }
 
 // I pad unused slots with NULL to reuse the prepared statement for shorter chunks.
@@ -1131,8 +1159,8 @@ function runItemUpsertBatch(upserts, offset, count) {
       INSERT INTO items(key, json)
       SELECT key, jsonb(document) FROM changes WHERE key IS NOT NULL ORDER BY ordinal
     `);
-    upsertStatements.set(cacheKey, statement);
   }
+  touchStatementLru(upsertStatements, cacheKey, statement, writeStatementCacheMax());
   const parameters = new Array(ITEM_UPSERT_BATCH_SIZE * 2).fill(null);
   for (let i = 0; i < count; i++) {
     const [key, json] = upserts[offset + i];
@@ -1143,13 +1171,11 @@ function runItemUpsertBatch(upserts, offset, count) {
 }
 
 function getDeleteStatement(table) {
-  if (!deleteStatements.has(table)) {
-    deleteStatements.set(
-      table,
-      requireDb().prepare(`DELETE FROM "${table}" WHERE key = ?`),
-    );
+  let statement = deleteStatements.get(table);
+  if (!statement) {
+    statement = requireDb().prepare(`DELETE FROM "${table}" WHERE key = ?`);
   }
-  return deleteStatements.get(table);
+  return touchStatementLru(deleteStatements, table, statement, writeStatementCacheMax());
 }
 
 function normalizePersistenceOperationId(operationId) {
@@ -2020,13 +2046,27 @@ function acknowledgeRecoveredPersistenceOperations(operationIds, ownerFence) {
 
 const preparedStatementCache = new WeakMap();
 const verifiedTablesCache = new WeakMap();
+const FULL_TABLE_SELECT_RE = /^SELECT\s+key\s*,\s*json\s+FROM\s+"([^"]+)"\s*$/i;
 
 function isStatementCacheEnabled() {
   return process.env.EVEJS_SQLITE_STMT_CACHE !== "0";
 }
 
+function isOneShotViewFullScan(sql) {
+  if (!sharedSchema) {
+    return false;
+  }
+  const match = FULL_TABLE_SELECT_RE.exec(sql);
+  return Boolean(match && TYPED_TABLES.has(match[1]));
+}
+
 function prepareStatement(connection, sql) {
-  if (!connection || connection.open === false || !isStatementCacheEnabled()) {
+  if (
+    !connection ||
+    connection.open === false ||
+    !isStatementCacheEnabled() ||
+    isOneShotViewFullScan(sql)
+  ) {
     return connection.prepare(sql);
   }
   let statements = preparedStatementCache.get(connection);
@@ -2037,16 +2077,22 @@ function prepareStatement(connection, sql) {
   let statement = statements.get(sql);
   if (!statement) {
     statement = connection.prepare(sql);
-    statements.set(sql, statement);
   }
-  return statement;
+  return touchStatementLru(statements, sql, statement, readStatementCacheMax());
 }
 
 // Raw `[{ key, json }]` rows as stored — index.js uses these to build both the
-// in-memory cache (assembled) and its per-row flush baseline.
+// in-memory cache (assembled) and its per-row flush baseline. One-shot full
+// scans of Shared Schema typed views are compiled ephemerally so their large
+// VDBE programs are not pinned in native memory after startup preload.
 function loadRows(table) {
   ensureSqlTable(table);
-  return prepareStatement(requireDb(), `SELECT key, json FROM "${table}"`).all();
+  const connection = requireDb();
+  const sql = `SELECT key, json FROM "${table}"`;
+  if (sharedSchema && TYPED_TABLES.has(table)) {
+    return connection.prepare(sql).all();
+  }
+  return prepareStatement(connection, sql).all();
 }
 
 // Passive readers must not manufacture an empty table or run migration DDL.
@@ -2087,10 +2133,12 @@ function existingTableConnection(table) {
 
 function loadExistingRows(table) {
   const normalizedTable = normalizePersistenceTable(table);
-  return prepareStatement(
-    existingTableConnection(normalizedTable),
-    `SELECT key, json FROM "${normalizedTable}"`,
-  ).all();
+  const connection = existingTableConnection(normalizedTable);
+  const sql = `SELECT key, json FROM "${normalizedTable}"`;
+  if (sharedSchema && TYPED_TABLES.has(normalizedTable)) {
+    return connection.prepare(sql).all();
+  }
+  return prepareStatement(connection, sql).all();
 }
 
 /**

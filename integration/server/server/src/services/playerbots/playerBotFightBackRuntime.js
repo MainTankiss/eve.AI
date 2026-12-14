@@ -260,7 +260,19 @@ function engage(bot, targetEntityID, options = {}) {
   const session = attached.session;
   try {
     const result = require("./playerBotCombatStepRuntime").step(bot, targetID, { force: true });
-    if (result.handled) return { engaged: true, role: result.role, drones: result.drones || 0, weapons: result.fired || 0, orbitMeters: result.orbit };
+    if (result && result.handled) {
+      return { engaged: true, role: result.role, drones: result.drones || 0, weapons: result.fired || 0, fighters: result.fighters || 0, orbitMeters: result.orbit };
+    }
+    if (
+      result &&
+      result.handled === false &&
+      result.throttled !== true &&
+      result.fired === 0 &&
+      result.drones === 0 &&
+      (result.fighters === 0 || result.fighters === undefined)
+    ) {
+      return { engaged: false, reason: "no-offense", role: result.role, drones: 0, weapons: 0, fighters: 0 };
+    }
   } catch (_) { /* the routine below is the fallback */ }
   // Ranges from Dogma: skills, hull, modules and loaded charges.
   let ranges = null;
@@ -290,9 +302,11 @@ function engage(bot, targetEntityID, options = {}) {
   const range = ranges
     ? Math.max(2_500, Math.min(60_000, ranges.orbitRange))
     : Math.max(2_500, Math.min(60_000, reach ? reach * 0.8 : DEFAULT_ORBIT_METERS));
-  try {
-    require("./playerBotCombatStepRuntime").maneuver(bot, attached, targetID, range, deps.space().getSpaceState(bot).distanceTo(targetID));
-  } catch (_) { /* movement is best effort */ }
+  if (weapons > 0 || drones.length > 0) {
+    try {
+      require("./playerBotCombatStepRuntime").maneuver(bot, attached, targetID, range, deps.space().getSpaceState(bot).distanceTo(targetID));
+    } catch (_) { /* movement is best effort */ }
+  }
   return { engaged: true, drones: drones.length, weapons, orbitMeters: Math.round(range) };
 }
 
