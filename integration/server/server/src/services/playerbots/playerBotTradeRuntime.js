@@ -1315,6 +1315,8 @@ async function sell(botQuery, itemID, quantity, minimumUnitPrice, options = {}) 
 // listing fees are waived; transaction tax still applies to filled units.
 async function listSellOrder(botQuery, itemID, quantity, unitPrice, _durationDays = MAX_PLAYERBOT_SELL_ORDER_DAYS, options = {}) {
   const isCorpListing = Boolean(options && (options.isCorp || options.corp || options.corporation || Number(options.corporationID) > 0));
+  let effectiveItemID = itemID;
+  let effectiveQuantity = quantity;
   if (isOrderHygieneEnabled() && !isCorpListing) {
     const preContext = getDockedTradeContext(botQuery);
     if (preContext && preContext.success && preContext.bot && !activeTradeBots.has(Number(preContext.bot.characterID))) {
@@ -1326,15 +1328,38 @@ async function listSellOrder(botQuery, itemID, quantity, unitPrice, _durationDay
           targetWatermark: ORDER_PRUNE_WATERMARK,
           batchSize: ORDER_PRUNE_PROACTIVE_BATCH,
         });
-      } else if (openOrders.length >= ORDER_PRUNE_FRAGMENT_THRESHOLD) {
-        const preItem = itemStore.findItemById(Math.trunc(Number(itemID)));
-        if (preItem && Number(preItem.typeID) > 0) {
-          await pruneDuplicateSellFragments(preContext.bot, preContext.stationID, Number(preItem.typeID), openOrders);
+      } else {
+        const preItem = itemStore.findItemById(Math.trunc(Number(effectiveItemID)));
+        if (preItem && Number(preItem.typeID) > 0 && preItem.singleton !== true && Number(preItem.singleton) !== 1) {
+          const preUnits = itemUnitCount(preItem);
+          const listingFullStack = effectiveQuantity === null || effectiveQuantity === undefined ||
+            Number(effectiveQuantity) >= preUnits;
+          const pruneResult = await pruneDuplicateSellFragments(
+            preContext.bot,
+            preContext.stationID,
+            Number(preItem.typeID),
+            openOrders,
+            preItem,
+          );
+          if (pruneResult && pruneResult.pruned > 0) {
+            const merged = await consolidateHangarStacksForType(
+              preContext.bot,
+              preContext.stationID,
+              Number(preItem.typeID),
+              Number(preItem.itemID),
+            );
+            if (merged && Number(merged.itemID) > 0) {
+              effectiveItemID = Number(merged.itemID);
+              if (listingFullStack) {
+                effectiveQuantity = itemUnitCount(merged);
+              }
+            }
+          }
         }
       }
     }
   }
-  const first = await listSellOrderCore(botQuery, itemID, quantity, unitPrice, _durationDays, options);
+  const first = await listSellOrderCore(botQuery, effectiveItemID, effectiveQuantity, unitPrice, _durationDays, options);
   if (first && !first.success && !first.outcomeUnknown && !isCorpListing &&
       isOrderHygieneEnabled() && isMarketOrderCapError(first.message)) {
     const freed = await pruneStaleMarketOrders(botQuery, {
@@ -1342,7 +1367,7 @@ async function listSellOrder(botQuery, itemID, quantity, unitPrice, _durationDay
       batchSize: ORDER_PRUNE_REACTIVE_BATCH,
     });
     if (freed && freed.pruned > 0) {
-      return await listSellOrderCore(botQuery, itemID, quantity, unitPrice, _durationDays, options);
+      return await listSellOrderCore(botQuery, effectiveItemID, effectiveQuantity, unitPrice, _durationDays, options);
     }
   }
   return first;
@@ -1643,16 +1668,77 @@ async function pruneStaleMarketOrders(botQuery, options = {}) {
   };
 }
 
-async function pruneDuplicateSellFragments(bot, stationID, typeID, openOrders) {
-  if (!isOrderHygieneEnabled() || !bot || !stationID || !typeID) return 0;
-  if (!Array.isArray(openOrders) || openOrders.length < ORDER_PRUNE_FRAGMENT_THRESHOLD) return 0;
+async function consolidateHangarStacksForType(bot, stationID, typeID, preferredItemID = 0) {
+  if (!bot || !stationID || !typeID) return null;
+  try {
+    const inventory = require("./playerBotInventoryRuntime");
+    if (inventory && typeof inventory.stackHangar === "function") {
+      await inventory.stackHangar(bot, stationID);
+    }
+  } catch (_) {
+    // Fall back to direct itemStore stack merge when invbroker/inventory is unavailable.
+  }
+  const hangarFlag = Number(itemStore.ITEM_FLAGS && itemStore.ITEM_FLAGS.HANGAR) || 4;
+  const botID = Number(bot.characterID);
+  const numericStationID = Number(stationID);
+  const numericTypeID = Number(typeID);
+  const listStacks = () => {
+    const raw = typeof itemStore.listContainerItems === "function"
+      ? itemStore.listContainerItems(botID, numericStationID, hangarFlag, [numericTypeID])
+      : (typeof itemStore.listCharacterItems === "function"
+        ? itemStore.listCharacterItems(botID, { locationID: numericStationID, flagID: hangarFlag, typeID: numericTypeID })
+        : []);
+    return (Array.isArray(raw) ? raw : []).filter((entry) =>
+      entry &&
+      Number(entry.ownerID) === botID &&
+      Number(entry.locationID) === numericStationID &&
+      Number(entry.flagID) === hangarFlag &&
+      Number(entry.typeID) === numericTypeID &&
+      entry.singleton !== true &&
+      Number(entry.singleton) !== 1);
+  };
+  let stacks = listStacks();
+  if (stacks.length > 1 && typeof itemStore.mergeItemStacks === "function") {
+    stacks.sort((left, right) =>
+      Number(Number(right.itemID) === Number(preferredItemID)) - Number(Number(left.itemID) === Number(preferredItemID)) ||
+      itemUnitCount(right) - itemUnitCount(left) ||
+      Number(left.itemID) - Number(right.itemID));
+    const target = stacks[0];
+    for (let i = 1; i < stacks.length; i += 1) {
+      const source = stacks[i];
+      if (!source || Number(source.itemID) === Number(target.itemID)) continue;
+      try {
+        itemStore.mergeItemStacks(Number(source.itemID), Number(target.itemID));
+      } catch (_) { /* keep going */ }
+    }
+    stacks = listStacks();
+  }
+  if (!stacks.length) return null;
+  stacks.sort((left, right) =>
+    itemUnitCount(right) - itemUnitCount(left) ||
+    Number(Number(right.itemID) === Number(preferredItemID)) - Number(Number(left.itemID) === Number(preferredItemID)) ||
+    Number(left.itemID) - Number(right.itemID));
+  return stacks[0];
+}
+
+async function pruneDuplicateSellFragments(bot, stationID, typeID, openOrders, preItem = null) {
+  if (!isOrderHygieneEnabled() || !bot || !stationID || !typeID) {
+    return { pruned: 0, consolidated: false };
+  }
+  if (preItem && (preItem.singleton === true || Number(preItem.singleton) === 1)) {
+    return { pruned: 0, consolidated: false };
+  }
+  if (!Array.isArray(openOrders) || !openOrders.length) {
+    return { pruned: 0, consolidated: false };
+  }
   const duplicates = openOrders
     .filter((order) => Number(order.bid) === 0 && Number(order.station_id) === Number(stationID) && Number(order.type_id) === Number(typeID))
     .sort((left, right) => parseOrderTimestampMs(left) - parseOrderTimestampMs(right) || Number(left.order_id) - Number(right.order_id));
-  const excess = duplicates.length - (ORDER_PRUNE_MAX_SAME_ITEM_ORDERS - 1);
-  if (excess <= 0) return 0;
+  if (duplicates.length < ORDER_PRUNE_MAX_SAME_ITEM_ORDERS) {
+    return { pruned: 0, consolidated: false };
+  }
   let pruned = 0;
-  for (const order of duplicates.slice(0, excess)) {
+  for (const order of duplicates) {
     const result = await cancelOrder(bot.characterName, order.order_id);
     if (result && result.success) pruned += 1;
   }
@@ -1661,7 +1747,7 @@ async function pruneDuplicateSellFragments(bot, stationID, typeID, openOrders) {
     orderPruneStats.duplicatePrunes += pruned;
     orderPruneStats.lastPrunedAt = Date.now();
   }
-  return pruned;
+  return { pruned, consolidated: pruned > 0 };
 }
 
 function getOrderPruneStats() {
@@ -1698,5 +1784,11 @@ module.exports = {
   setAutoBuyPolicy,
   setAutoSellPolicy,
   sell,
-  _testing: { selectBestAskOutsideJita, stationIsInJita, isJitaTradeContext },
+  _testing: {
+    selectBestAskOutsideJita,
+    stationIsInJita,
+    isJitaTradeContext,
+    pruneDuplicateSellFragments,
+    consolidateHangarStacksForType,
+  },
 };

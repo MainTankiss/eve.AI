@@ -164,6 +164,9 @@ function stationSellOffersStatements(db) {
   if (stationSellOffersStatementsCache && stationSellOffersStatementsCache.db === db) {
     return stationSellOffersStatementsCache;
   }
+  if (typeof stationSeedStockCache !== "undefined" && stationSeedStockCache) {
+    stationSeedStockCache.clear();
+  }
   stationSellOffersStatementsCache = {
     db,
     seed: db.prepare(
@@ -184,10 +187,251 @@ function sumStationSellOffers(stationID, typeID) {
     const db = openMarketDatabase();
     if (!db) return 0;
     const statements = stationSellOffersStatements(db);
-    const seed = Number(statements.seed.get(numericStationID, numericTypeID)?.total) || 0;
+    const cacheKey = `${numericStationID}:${numericTypeID}`;
+    let seed = readBoundedSeedCache(stationSeedStockCache, cacheKey);
+    if (seed === null) {
+      seed = Number(statements.seed.get(numericStationID, numericTypeID)?.total) || 0;
+      writeBoundedSeedCache(stationSeedStockCache, cacheKey, seed, STATION_SEED_STOCK_CACHE_MAX_ENTRIES);
+    }
+    const mirror = getMarketMirror(db, ADVISORY_MIRROR_OPTIONS);
+    if (mirror) {
+      const orders = Number(getMirrorSellIndex(mirror).stationTypeQty.get(cacheKey)) || 0;
+      return seed + orders;
+    }
     const orders = Number(statements.orders.get(numericStationID, numericTypeID)?.total) || 0;
     return seed + orders;
   } catch (_) { return 0; }
+}
+
+const ADVISORY_MIRROR_MAX_STALE_MS = 5_000;
+const ADVISORY_MIRROR_OPTIONS = Object.freeze({ maxStaleMs: ADVISORY_MIRROR_MAX_STALE_MS });
+const SEED_STOCK_SUPPLY_CACHE_MS = 300_000;
+const SEED_HAS_OFFER_CACHE_MAX_ENTRIES = 8_192;
+const STATION_SEED_STOCK_CACHE_MAX_ENTRIES = 8_192;
+const seedStockSupplyCache = new Map();
+const seedStockRegionQueryCache = new WeakMap();
+const seedHasOfferCache = new Map();
+const seedHasOfferStatementCache = new WeakMap();
+const hasSellOfferStatementCache = new WeakMap();
+const stationSeedStockCache = new Map();
+const mirrorSellOffersCache = new WeakMap();
+const EMPTY_SELL_OFFERS = Object.freeze([]);
+const EMPTY_STATION_TYPE_QTY = new Map();
+const EMPTY_OWNER_ZERO_MIN = new Map();
+
+function readSeedStockSupplyCache(cache, typeID, now = Date.now()) {
+  const entry = cache.get(typeID);
+  if (!entry) return null;
+  if (now - entry.readAt >= SEED_STOCK_SUPPLY_CACHE_MS) {
+    cache.delete(typeID);
+    return null;
+  }
+  cache.delete(typeID);
+  cache.set(typeID, entry);
+  return entry.offers;
+}
+
+function writeSeedStockSupplyCache(cache, typeID, offers, readAt = Date.now()) {
+  cache.delete(typeID);
+  while (cache.size >= MARKET_SUPPLY_CACHE_MAX_ENTRIES) {
+    cache.delete(cache.keys().next().value);
+  }
+  cache.set(typeID, { readAt, offers });
+}
+
+function readBoundedSeedCache(cache, key, now = Date.now()) {
+  const entry = cache.get(key);
+  if (!entry) return null;
+  if (now - entry.readAt >= SEED_STOCK_SUPPLY_CACHE_MS) {
+    cache.delete(key);
+    return null;
+  }
+  cache.delete(key);
+  cache.set(key, entry);
+  return entry.value;
+}
+
+function writeBoundedSeedCache(cache, key, value, maxEntries, readAt = Date.now()) {
+  cache.delete(key);
+  while (cache.size >= maxEntries) {
+    cache.delete(cache.keys().next().value);
+  }
+  cache.set(key, { readAt, value });
+}
+
+function buildSeedStockOffersQuery(regionIDs) {
+  const regions = [...new Set((Array.isArray(regionIDs) ? regionIDs : [])
+    .map((regionID) => Math.trunc(Number(regionID)))
+    .filter((regionID) => Number.isSafeInteger(regionID) && regionID >= 0))];
+  if (!regions.length) {
+    return {
+      sql: "SELECT station_id AS stationID, solar_system_id AS solarSystemID, region_id AS regionID, " +
+        "type_id AS typeID, price, quantity, 0 AS ownerID FROM seed_stock WHERE type_id = ? AND quantity > 0",
+      regions,
+    };
+  }
+  const placeholders = regions.map(() => "?").join(",");
+  return {
+    sql: "SELECT station_id AS stationID, solar_system_id AS solarSystemID, region_id AS regionID, " +
+      "type_id AS typeID, price, quantity, 0 AS ownerID FROM seed_stock " +
+      `WHERE region_id IN (${placeholders}) AND type_id = ? AND quantity > 0`,
+    regions,
+  };
+}
+
+function querySeedStockOffers(database, typeID, regionIDs) {
+  const numericTypeID = Math.trunc(Number(typeID)) || 0;
+  if (!database || !numericTypeID) return [];
+  const { sql, regions } = buildSeedStockOffersQuery(regionIDs);
+  const cacheKey = regions.join(",");
+  let cached = seedStockRegionQueryCache.get(database);
+  if (!cached || cached.key !== cacheKey) {
+    cached = { key: cacheKey, statement: database.prepare(sql) };
+    seedStockRegionQueryCache.set(database, cached);
+  }
+  const parameters = regions.length ? [...regions, numericTypeID] : [numericTypeID];
+  return cached.statement.all(...parameters).map((row) => ({
+    stationID: Number(row.stationID) || 0,
+    solarSystemID: Number(row.solarSystemID) || 0,
+    regionID: Number(row.regionID) || 0,
+    typeID: Number(row.typeID) || 0,
+    price: Number(row.price) || 0,
+    quantity: Number(row.quantity) || 0,
+    ownerID: Number(row.ownerID) || 0,
+  })).filter((row) => row.stationID && row.price > 0 && row.quantity > 0);
+}
+
+function buildSeedStockReferencePriceQuery(regionIDs) {
+  const regions = [...new Set((Array.isArray(regionIDs) ? regionIDs : [])
+    .map((regionID) => Math.trunc(Number(regionID)))
+    .filter((regionID) => Number.isSafeInteger(regionID) && regionID >= 0))];
+  const regionClause = regions.length ? ` AND region_id IN (${regions.map(() => "?").join(",")})` : "";
+  return {
+    sql: "SELECT MIN(price) AS price FROM seed_stock WHERE type_id = ? AND station_id != 0 AND price > 0 AND quantity > 0" + regionClause,
+    regions,
+  };
+}
+
+function getMirrorSellIndex(mirror) {
+  if (!mirror) {
+    return {
+      generation: null,
+      byType: null,
+      stationTypeQty: EMPTY_STATION_TYPE_QTY,
+      ownerZeroMinPriceByType: EMPTY_OWNER_ZERO_MIN,
+    };
+  }
+  let cached = mirrorSellOffersCache.get(mirror);
+  const generation = mirror.generation;
+  if (!cached || cached.generation !== generation) {
+    const byType = new Map();
+    const stationTypeQty = new Map();
+    const ownerZeroMinPriceByType = new Map();
+    const sourceRows = Array.isArray(mirror.openOrders)
+      ? mirror.openOrders
+      : (mirror.openByOrderId instanceof Map ? Array.from(mirror.openByOrderId.values()) : []);
+    for (let i = 0; i < sourceRows.length; i += 1) {
+      const row = sourceRows[i];
+      if (!row) continue;
+      if (row.state !== undefined && row.state !== "open") continue;
+      if (row.bid === null || row.bid === undefined || Number(row.bid) !== 0) continue;
+      const quantity = Number(row.vol_remaining) || 0;
+      const price = Number(row.price) || 0;
+      const stationID = Number(row.station_id) || 0;
+      const rowTypeID = Math.trunc(Number(row.type_id)) || 0;
+      if (!rowTypeID || !stationID || !(price > 0) || !(quantity > 0)) continue;
+      const ownerID = Number(row.owner_id) || 0;
+      const offer = {
+        stationID,
+        solarSystemID: Number(row.solar_system_id) || 0,
+        regionID: Number(row.region_id) || 0,
+        typeID: rowTypeID,
+        price,
+        quantity,
+        ownerID,
+      };
+      let bucket = byType.get(rowTypeID);
+      if (!bucket) {
+        bucket = [];
+        byType.set(rowTypeID, bucket);
+      }
+      bucket.push(offer);
+      const stKey = `${stationID}:${rowTypeID}`;
+      stationTypeQty.set(stKey, (stationTypeQty.get(stKey) || 0) + quantity);
+      if (ownerID === 0) {
+        const prevMin = ownerZeroMinPriceByType.get(rowTypeID);
+        if (prevMin === undefined || price < prevMin) {
+          ownerZeroMinPriceByType.set(rowTypeID, price);
+        }
+      }
+    }
+    cached = { generation, byType, stationTypeQty, ownerZeroMinPriceByType };
+    mirrorSellOffersCache.set(mirror, cached);
+  }
+  return cached;
+}
+
+function getMirrorSellOffersForType(mirror, typeID) {
+  if (!mirror) return EMPTY_SELL_OFFERS;
+  const numericTypeID = Math.trunc(Number(typeID)) || 0;
+  if (!numericTypeID) return EMPTY_SELL_OFFERS;
+  const idx = getMirrorSellIndex(mirror);
+  return (idx.byType && idx.byType.get(numericTypeID)) || EMPTY_SELL_OFFERS;
+}
+
+function buildListingRowsFromRam(typeID, regionID, seedOffers, mirror, botOwnerIDs) {
+  const asksRaw = [];
+  for (let i = 0; i < seedOffers.length; i += 1) {
+    const row = seedOffers[i];
+    if (!row || !row.stationID || !(row.price > 0) || !(row.quantity > 0)) continue;
+    if (regionID && row.regionID && row.regionID !== regionID) continue;
+    asksRaw.push(row);
+  }
+  const mirrorAsks = getMirrorSellOffersForType(mirror, typeID);
+  for (let i = 0; i < mirrorAsks.length; i += 1) {
+    const row = mirrorAsks[i];
+    if (!row || !row.stationID || !(row.price > 0) || !(row.quantity > 0)) continue;
+    if (regionID && row.regionID && row.regionID !== regionID) continue;
+    asksRaw.push(row);
+  }
+  const best = new Map();
+  for (let index = 0; index < asksRaw.length; index += 1) {
+    const row = asksRaw[index];
+    const k = `${row.stationID}:${row.ownerID}`;
+    const previous = best.get(k);
+    if (previous === undefined || row.price < asksRaw[previous].price) best.set(k, index);
+  }
+  const asks = [...best.values()].sort((a, b) => a - b).map((index) => asksRaw[index]);
+  let bids = [];
+  if (mirror && typeof mirror.getBuyBucket === "function") {
+    const botOwnersSet = botOwnerIDs instanceof Set
+      ? botOwnerIDs
+      : (Array.isArray(botOwnerIDs) ? new Set(botOwnerIDs.map(Number)) : getBotOwnerIDs());
+    const ownerSig = getBotOwnerSignature(botOwnersSet);
+    const bucket = mirror.getBuyBucket(ownerSig, botOwnersSet);
+    bids = selectBuyOrderRows(bucket, 100, typeID, regionID).map((row) => ({ ...row, listingBid: true }));
+  }
+  return { asks, bids };
+}
+
+function compareMirrorDetailedOrderRows(left, right) {
+  const leftIssued = left.issued_at;
+  const rightIssued = right.issued_at;
+  if (leftIssued !== rightIssued) {
+    if (leftIssued === null || leftIssued === undefined) return -1;
+    if (rightIssued === null || rightIssued === undefined) return 1;
+    if (typeof leftIssued === "number" && typeof rightIssued === "number") {
+      if (leftIssued !== rightIssued) return leftIssued - rightIssued;
+    } else {
+      const ls = String(leftIssued);
+      const rs = String(rightIssued);
+      if (ls !== rs) return ls < rs ? -1 : 1;
+    }
+  }
+  const leftVal = (Number(left.price) || 0) * (Number(left.vol_remaining) || 0);
+  const rightVal = (Number(right.price) || 0) * (Number(right.vol_remaining) || 0);
+  if (leftVal !== rightVal) return leftVal - rightVal;
+  return (Number(left.order_id) || 0) - (Number(right.order_id) || 0);
 }
 
 // Bot characters and corporations change rarely, and building the set reads
@@ -223,7 +467,7 @@ const jitaSellSnapshotCache = new WeakMap();
 const EMPTY_BUY_ROWS = Object.freeze([]);
 let marketMirrorClient = undefined;
 
-function getMarketMirror(db) {
+function getMarketMirror(db, options = undefined) {
   if (typeof process !== "undefined" && process.env && process.env.EVEJS_PLAYER_BOTS_MARKET_MIRROR === "0") {
     return null;
   }
@@ -237,7 +481,7 @@ function getMarketMirror(db) {
       marketMirrorClient = null;
     }
   }
-  return marketMirrorClient ? marketMirrorClient.getMirrorForDb(db) : null;
+  return marketMirrorClient ? marketMirrorClient.getMirrorForDb(db, options) : null;
 }
 
 function getPreparedStatement(db, sql) {
@@ -361,7 +605,7 @@ function listPlayerBuyOrders(limit = 50, typeID = null, regionID = null) {
     if (!db) return [];
     const botOwnersSet = getBotOwnerIDs();
     const ownerSig = getBotOwnerSignature(botOwnersSet);
-    const mirror = getMarketMirror(db);
+    const mirror = getMarketMirror(db, ADVISORY_MIRROR_OPTIONS);
     if (mirror) {
       const snapshot = mirror.getBuyBucket(ownerSig, botOwnersSet);
       return selectBuyOrderRows(snapshot, normalizedLimit, normalizedTypeID, normalizedRegionID);
@@ -416,8 +660,37 @@ function queryHasSellOffer(database, typeID, regionIDs) {
   const id = Math.trunc(Number(typeID)) || 0;
   if (!database || !id) return false;
   const { sql, regions } = buildSellOffersQuery(regionIDs);
-  const statement = database.prepare(`SELECT 1 FROM (${sql}) WHERE stationID != 0 AND price > 0 AND quantity > 0 LIMIT 1`);
-  return Boolean(statement.get(...regions, id, ...regions, id));
+  const cacheKey = regions.join(",");
+  const cache = typeof hasSellOfferStatementCache !== "undefined" ? hasSellOfferStatementCache : null;
+  let cached = cache ? cache.get(database) : null;
+  if (!cached || cached.key !== cacheKey) {
+    cached = {
+      key: cacheKey,
+      statement: database.prepare(`SELECT 1 FROM (${sql}) WHERE stationID != 0 AND price > 0 AND quantity > 0 LIMIT 1`),
+    };
+    if (cache) cache.set(database, cached);
+  }
+  const params = regions.length ? [...regions, id, ...regions, id] : [id, id];
+  return Boolean(cached.statement.get(...params));
+}
+
+function querySeedHasSellOffer(database, typeID, regionIDs) {
+  const id = Math.trunc(Number(typeID)) || 0;
+  if (!database || !id) return false;
+  const regions = [...new Set((Array.isArray(regionIDs) ? regionIDs : [])
+    .map((regionID) => Math.trunc(Number(regionID)))
+    .filter((regionID) => Number.isSafeInteger(regionID) && regionID >= 0))];
+  const cacheKey = regions.join(",");
+  let cached = seedHasOfferStatementCache.get(database);
+  if (!cached || cached.key !== cacheKey) {
+    const sql = regions.length
+      ? `SELECT 1 FROM seed_stock WHERE region_id IN (${regions.map(() => "?").join(",")}) AND type_id = ? AND station_id != 0 AND price > 0 AND quantity > 0 LIMIT 1`
+      : "SELECT 1 FROM seed_stock WHERE type_id = ? AND station_id != 0 AND price > 0 AND quantity > 0 LIMIT 1";
+    cached = { key: cacheKey, statement: database.prepare(sql) };
+    seedHasOfferStatementCache.set(database, cached);
+  }
+  const params = regions.length ? [...regions, id] : [id];
+  return Boolean(cached.statement.get(...params));
 }
 
 function hasSellOffer(typeID) {
@@ -426,7 +699,25 @@ function hasSellOffer(typeID) {
   const cached = readMarketSupplyCache(marketSupplyCache, id);
   if (cached) return cached.some((offer) => Number(offer && offer.quantity) > 0);
   try {
-    return queryHasSellOffer(openMarketDatabase(), id, getMarketSupplyRegionIDs());
+    const db = openMarketDatabase();
+    const mirror = getMarketMirror(db, ADVISORY_MIRROR_OPTIONS);
+    if (mirror) {
+      if (getMirrorSellOffersForType(mirror, id).length > 0) return true;
+      const seedOffers = readSeedStockSupplyCache(seedStockSupplyCache, id);
+      if (seedOffers !== null) {
+        return seedOffers.some((offer) => Number(offer && offer.quantity) > 0);
+      }
+      const cachedSeedHas = readBoundedSeedCache(seedHasOfferCache, id);
+      if (cachedSeedHas !== null) return cachedSeedHas;
+      const found = querySeedHasSellOffer(db, id, getMarketSupplyRegionIDs());
+      writeBoundedSeedCache(seedHasOfferCache, id, found, SEED_HAS_OFFER_CACHE_MAX_ENTRIES);
+      return found;
+    }
+    const seedOffers = readSeedStockSupplyCache(seedStockSupplyCache, id);
+    if (seedOffers && seedOffers.some((offer) => Number(offer && offer.quantity) > 0)) return true;
+    const cachedSeedHas = readBoundedSeedCache(seedHasOfferCache, id);
+    if (cachedSeedHas === true) return true;
+    return queryHasSellOffer(db, id, getMarketSupplyRegionIDs());
   } catch (_) {
     return listSellOffers(id).some((offer) => Number(offer && offer.quantity) > 0);
   }
@@ -435,14 +726,27 @@ function hasSellOffer(typeID) {
 function listSellOffers(typeID) {
   const numericTypeID = Math.trunc(Number(typeID)) || 0;
   if (!numericTypeID) return [];
-  const cached = readMarketSupplyCache(marketSupplyCache, numericTypeID);
-  if (cached) return cached;
   try {
+    const db = openMarketDatabase();
+    const mirror = getMarketMirror(db, ADVISORY_MIRROR_OPTIONS);
+    if (mirror) {
+      let seedOffers = readSeedStockSupplyCache(seedStockSupplyCache, numericTypeID);
+      if (!seedOffers) {
+        seedOffers = querySeedStockOffers(db, numericTypeID, getMarketSupplyRegionIDs());
+        writeSeedStockSupplyCache(seedStockSupplyCache, numericTypeID, seedOffers);
+      }
+      const mirrorOffers = getMirrorSellOffersForType(mirror, numericTypeID);
+      if (!mirrorOffers.length) return seedOffers;
+      if (!seedOffers.length) return mirrorOffers;
+      return [...seedOffers, ...mirrorOffers];
+    }
+    const cached = readMarketSupplyCache(marketSupplyCache, numericTypeID);
+    if (cached) return cached;
     // Market indexes lead with region_id. A type-only scan walks the complete
     // universe-wide seed_stock table for every cold cache entry; querying the
     // same regions present in static space data gives SQLite one bounded index
     // lookup per region while preserving global offer visibility.
-    const offers = querySellOffers(openMarketDatabase(), numericTypeID, getMarketSupplyRegionIDs());
+    const offers = querySellOffers(db, numericTypeID, getMarketSupplyRegionIDs());
     writeMarketSupplyCache(marketSupplyCache, numericTypeID, offers);
     return offers;
   } catch (_) {
@@ -457,7 +761,7 @@ const seedReferenceCache = new Map();
 // and asynchronous planning. Both readers use the same region universe.
 function buildSeedReferencePriceQuery(regions) {
   const regionClause = regions.length ? ` AND region_id IN (${regions.map(() => "?").join(",")})` : "";
-  return "SELECT MIN(price) AS price FROM (SELECT MIN(price) AS price FROM seed_stock WHERE type_id = ? AND station_id != 0 AND price > 0 AND quantity > 0" + regionClause + " UNION ALL SELECT MIN(price) AS price FROM market_orders WHERE type_id = ? AND station_id != 0 AND owner_id = 0 AND bid = 0 AND state = 'open' AND price > 0 AND vol_remaining > 0" + regionClause + ")";
+  return "SELECT MIN(price) AS price FROM (SELECT MIN(price) AS price FROM seed_stock WHERE type_id = ? AND station_id != 0 AND price > 0 AND quantity > 0" + regionClause + " UNION ALL SELECT MIN(price) AS price FROM market_orders WHERE type_id = ? AND station_id != 0 AND owner_id = 0 AND is_corp IN (0, 1) AND bid = 0 AND state = 'open' AND price > 0 AND vol_remaining > 0" + regionClause + ")";
 }
 function readSeedReferencePrices(db, ids, regions) {
   const seed = db.prepare(buildSeedReferencePriceQuery(regions));
@@ -469,6 +773,7 @@ function readSeedReferencePrices(db, ids, regions) {
   });
 }
 let seedReferenceStatement = null;
+let seedOnlyReferenceStatement = null;
 function getSeedReferencePrice(typeID) {
   const id = Math.trunc(Number(typeID)) || 0;
   if (!id) return 0;
@@ -480,23 +785,197 @@ function getSeedReferencePrice(typeID) {
     }
     return Number.isFinite(best) ? best : 0;
   }
-  const cached = readMarketSupplyCache(seedReferenceCache, id);
+  const cached = readSeedStockSupplyCache(seedReferenceCache, id);
   if (cached !== null) return cached;
   try {
     const db = openMarketDatabase();
+    const mirror = getMarketMirror(db, ADVISORY_MIRROR_OPTIONS);
+    if (mirror) {
+      const mirrorOwnerZero = Number(getMirrorSellIndex(mirror).ownerZeroMinPriceByType.get(id)) || 0;
+      const seedOffers = readSeedStockSupplyCache(seedStockSupplyCache, id);
+      if (seedOffers !== null) {
+        let best = Infinity;
+        for (let i = 0; i < seedOffers.length; i += 1) {
+          const offer = seedOffers[i];
+          if (offer && offer.stationID && offer.price > 0 && offer.quantity > 0) {
+            best = Math.min(best, offer.price);
+          }
+        }
+        if (mirrorOwnerZero > 0) best = Math.min(best, mirrorOwnerZero);
+        const price = Number.isFinite(best) ? best : 0;
+        writeSeedStockSupplyCache(seedReferenceCache, id, price);
+        return price;
+      }
+      const regions = getMarketSupplyRegionIDs();
+      const key = regions.join(",");
+      if (!seedOnlyReferenceStatement || seedOnlyReferenceStatement.db !== db || seedOnlyReferenceStatement.key !== key) {
+        const q = buildSeedStockReferencePriceQuery(regions);
+        seedOnlyReferenceStatement = { db, key, regions: q.regions, stmt: db.prepare(q.sql) };
+      }
+      const seedPrice = Number(seedOnlyReferenceStatement.stmt.get(id, ...seedOnlyReferenceStatement.regions)?.price) || 0;
+      let price = 0;
+      if (seedPrice > 0 && mirrorOwnerZero > 0) price = Math.min(seedPrice, mirrorOwnerZero);
+      else price = seedPrice > 0 ? seedPrice : mirrorOwnerZero;
+      writeSeedStockSupplyCache(seedReferenceCache, id, price);
+      return price;
+    }
     const regions = getMarketSupplyRegionIDs();
     const key = regions.join(",");
     if (!seedReferenceStatement || seedReferenceStatement.db !== db || seedReferenceStatement.key !== key) {
       seedReferenceStatement = { db, key, stmt: db.prepare(buildSeedReferencePriceQuery(regions)) };
     }
     const price = Number(seedReferenceStatement.stmt.get(id, ...regions, id, ...regions)?.price) || 0;
-    writeMarketSupplyCache(seedReferenceCache, id, price);
+    writeSeedStockSupplyCache(seedReferenceCache, id, price);
     return price;
   } catch (_) { return 0; }
 }
 
 // Read-only planning snapshot, never run on the game thread. Single flight,
-// bounded worker lifetime; no synchronous fallback on worker failure.
+// shared persistent worker with idle unref; no synchronous fallback on failure.
+const MARKET_SNAPSHOT_WORKER_PATH = path.join(__dirname, "playerBotMarketSnapshot.worker.js");
+const SNAPSHOT_WORKER_TIMEOUT_MS = 60_000;
+
+const snapshotWorkerClient = {
+  worker: null,
+  filePath: null,
+  nextId: 0,
+  inFlight: null,
+  spawnCount: 0,
+};
+
+function supportsPersistentSnapshotWorker(WorkerCtor) {
+  return typeof WorkerCtor === "function" &&
+    Boolean(WorkerCtor.prototype) &&
+    typeof WorkerCtor.prototype.postMessage === "function";
+}
+
+function clearSnapshotInFlight(reason) {
+  const active = snapshotWorkerClient.inFlight;
+  snapshotWorkerClient.inFlight = null;
+  if (active) {
+    clearTimeout(active.timer);
+    active.reject(new Error(reason || "snapshot worker reset"));
+  }
+}
+
+function shutdownSnapshotWorker(reason = "snapshot worker shut down") {
+  const worker = snapshotWorkerClient.worker;
+  snapshotWorkerClient.worker = null;
+  snapshotWorkerClient.filePath = null;
+  clearSnapshotInFlight(reason);
+  if (worker && typeof worker.terminate === "function") {
+    return worker.terminate().catch(() => {});
+  }
+  return Promise.resolve();
+}
+
+function ensurePersistentSnapshotWorker(dbFilePath) {
+  if (snapshotWorkerClient.worker && snapshotWorkerClient.filePath === dbFilePath) {
+    return snapshotWorkerClient.worker;
+  }
+  if (snapshotWorkerClient.worker && snapshotWorkerClient.filePath !== dbFilePath) {
+    shutdownSnapshotWorker("snapshot worker database changed");
+  }
+  const { Worker } = require("node:worker_threads");
+  if (!supportsPersistentSnapshotWorker(Worker)) return null;
+  const worker = new Worker(MARKET_SNAPSHOT_WORKER_PATH, {
+    execArgv: [],
+    env: {
+      ...process.env,
+      NODE_OPTIONS: "",
+    },
+    resourceLimits: { maxOldGenerationSizeMb: 128 },
+    workerData: { persistent: true, file: dbFilePath },
+  });
+  snapshotWorkerClient.worker = worker;
+  snapshotWorkerClient.filePath = dbFilePath;
+  snapshotWorkerClient.spawnCount += 1;
+
+  worker.on("message", (msg) => {
+    if (snapshotWorkerClient.worker !== worker) return;
+    const active = snapshotWorkerClient.inFlight;
+    if (!active || !msg || msg.id !== active.id) return;
+    snapshotWorkerClient.inFlight = null;
+    clearTimeout(active.timer);
+    if (typeof worker.unref === "function") worker.unref();
+    active.resolve(msg);
+  });
+  worker.on("error", (error) => {
+    if (snapshotWorkerClient.worker !== worker) return;
+    snapshotWorkerClient.worker = null;
+    snapshotWorkerClient.filePath = null;
+    if (typeof worker.unref === "function") worker.unref();
+    clearSnapshotInFlight(String(error && error.message || error));
+  });
+  worker.on("exit", (code) => {
+    if (snapshotWorkerClient.worker !== worker) return;
+    snapshotWorkerClient.worker = null;
+    snapshotWorkerClient.filePath = null;
+    clearSnapshotInFlight(`snapshot worker exited (${code})`);
+  });
+  // Must call unref() AFTER worker.on("message"), which implicitly refs the MessagePort.
+  if (typeof worker.unref === "function") worker.unref();
+  return worker;
+}
+
+function runPersistentSnapshotTask(dbFilePath, taskPayload, timeoutMs = SNAPSHOT_WORKER_TIMEOUT_MS) {
+  return new Promise((resolve, reject) => {
+    let worker;
+    try {
+      worker = ensurePersistentSnapshotWorker(dbFilePath);
+    } catch (error) {
+      return reject(error);
+    }
+    if (!worker) return reject(new Error("persistent snapshot worker unavailable"));
+    if (snapshotWorkerClient.inFlight) {
+      return reject(new Error("snapshot worker busy"));
+    }
+    const id = ++snapshotWorkerClient.nextId;
+    const timer = setTimeout(() => {
+      if (!snapshotWorkerClient.inFlight || snapshotWorkerClient.inFlight.id !== id) return;
+      const active = snapshotWorkerClient.inFlight;
+      snapshotWorkerClient.inFlight = null;
+      const timedOutWorker = snapshotWorkerClient.worker;
+      snapshotWorkerClient.worker = null;
+      snapshotWorkerClient.filePath = null;
+      const done = () => active.reject(new Error("worker timed out"));
+      if (timedOutWorker && typeof timedOutWorker.terminate === "function") {
+        timedOutWorker.terminate().then(done, done);
+      } else {
+        done();
+      }
+    }, Math.max(100, Number(timeoutMs) || SNAPSHOT_WORKER_TIMEOUT_MS));
+    if (typeof timer.unref === "function") timer.unref();
+    snapshotWorkerClient.inFlight = { id, resolve, reject, timer };
+    if (typeof worker.ref === "function") worker.ref();
+    try {
+      worker.postMessage({ ...taskPayload, id, file: dbFilePath });
+    } catch (error) {
+      snapshotWorkerClient.inFlight = null;
+      clearTimeout(timer);
+      if (typeof worker.unref === "function") worker.unref();
+      shutdownSnapshotWorker("postMessage failed");
+      reject(error);
+    }
+  });
+}
+
+function querySnapshotWorkerDiagnostics(dbFilePath) {
+  let filePath = dbFilePath;
+  if (!filePath) {
+    try {
+      const db = openMarketDatabase();
+      filePath = db && db.filePath;
+    } catch (_) {
+      filePath = null;
+    }
+  }
+  if (!filePath) return Promise.resolve(null);
+  return runPersistentSnapshotTask(filePath, { type: "diagnostics" }, 10_000)
+    .then((res) => (res && res.ok ? res.diagnostics : null))
+    .catch(() => null);
+}
+
 let supplySnapshotInFlight = null;
 function preloadSellOffers(typeIDs) {
   if (upgradePlanningInFlight) return Promise.resolve(null);
@@ -508,24 +987,35 @@ function preloadSellOffers(typeIDs) {
   if (!ids.length || ids.length > 10000) return Promise.resolve(null);
   const regions = getMarketSupplyRegionIDs();
   const started = Date.now();
-  const promise = new Promise(resolve => {
-    let worker, timer, settled = false;
-    const finish = value => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      if (worker) worker.terminate().catch(() => {});
-      resolve(value);
-    };
-    try {
-      const { Worker } = require("node:worker_threads");
-      worker = new Worker(path.join(__dirname, "playerBotMarketSnapshot.worker.js"), {
-        workerData: { file: db.filePath, ids, regions },
-      });
-      worker.once("message", result => {
-        if (!result || !result.ok || !Array.isArray(result.rows)) return finish(null);
+  const mirror = getMarketMirror(db, ADVISORY_MIRROR_OPTIONS);
+  const seedOnly = Boolean(mirror);
+  let WorkerCtor = null;
+  try { WorkerCtor = require("node:worker_threads").Worker; } catch (_) { WorkerCtor = null; }
+  let promise;
+  if (supportsPersistentSnapshotWorker(WorkerCtor)) {
+    promise = runPersistentSnapshotTask(db.filePath, { ids, regions, seedOnly }, SNAPSHOT_WORKER_TIMEOUT_MS)
+      .then((result) => {
+        if (!result || !result.ok || !Array.isArray(result.rows)) return null;
         const map = new Map(result.rows);
-        if (map.size !== ids.length || ids.some(id => !Array.isArray(map.get(id)))) return finish(null);
+        if (map.size !== ids.length || ids.some(id => !Array.isArray(map.get(id)))) return null;
+        if (seedOnly) {
+          const liveMirror = getMarketMirror(db, ADVISORY_MIRROR_OPTIONS) || mirror;
+          const freshSeed = Date.now() - started < SEED_STOCK_SUPPLY_CACHE_MS;
+          const freshSupply = Date.now() - started < MARKET_SUPPLY_CACHE_MS;
+          const merged = new Map();
+          for (const [id, seedRows] of map) {
+            if (freshSeed && (seedStockSupplyCache.get(id)?.readAt ?? -Infinity) <= started) {
+              writeSeedStockSupplyCache(seedStockSupplyCache, id, seedRows, started);
+            }
+            const mirrorRows = liveMirror ? getMirrorSellOffersForType(liveMirror, id) : EMPTY_SELL_OFFERS;
+            const combined = !mirrorRows.length ? seedRows : (!seedRows.length ? mirrorRows : [...seedRows, ...mirrorRows]);
+            merged.set(id, combined);
+            if (freshSupply && (marketSupplyCache.get(id)?.readAt ?? -Infinity) <= started) {
+              writeMarketSupplyCache(marketSupplyCache, id, combined, started);
+            }
+          }
+          return merged;
+        }
         // A long snapshot is still useful for its plan, but do not mark old
         // rows fresh in the normal offer cache.
         if (Date.now() - started < MARKET_SUPPLY_CACHE_MS) {
@@ -533,15 +1023,49 @@ function preloadSellOffers(typeIDs) {
             if ((marketSupplyCache.get(id)?.readAt ?? -Infinity) <= started) writeMarketSupplyCache(marketSupplyCache, id, rows, started);
           }
         }
-        finish(map);
-      });
-      worker.once("error", () => finish(null));
-      worker.once("exit", () => finish(null));
-      timer = setTimeout(() => finish(null), 60_000);
-      timer.unref();
-      worker.unref();
-    } catch (_) { finish(null); }
-  });
+        return map;
+      })
+      .catch(() => null);
+  } else {
+    promise = new Promise(resolve => {
+      let worker, timer, settled = false;
+      const finish = value => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        if (worker) worker.terminate().catch(() => {});
+        resolve(value);
+      };
+      try {
+        const { Worker } = require("node:worker_threads");
+        worker = new Worker(MARKET_SNAPSHOT_WORKER_PATH, {
+          execArgv: [],
+          env: {
+            ...process.env,
+            NODE_OPTIONS: "",
+          },
+          resourceLimits: { maxOldGenerationSizeMb: 128 },
+          workerData: { file: db.filePath, ids, regions },
+        });
+        worker.once("message", result => {
+          if (!result || !result.ok || !Array.isArray(result.rows)) return finish(null);
+          const map = new Map(result.rows);
+          if (map.size !== ids.length || ids.some(id => !Array.isArray(map.get(id)))) return finish(null);
+          if (Date.now() - started < MARKET_SUPPLY_CACHE_MS) {
+            for (const [id, rows] of map) {
+              if ((marketSupplyCache.get(id)?.readAt ?? -Infinity) <= started) writeMarketSupplyCache(marketSupplyCache, id, rows, started);
+            }
+          }
+          finish(map);
+        });
+        worker.once("error", () => finish(null));
+        worker.once("exit", () => finish(null));
+        timer = setTimeout(() => finish(null), SNAPSHOT_WORKER_TIMEOUT_MS);
+        timer.unref();
+        worker.unref();
+      } catch (_) { finish(null); }
+    });
+  }
   supplySnapshotInFlight = promise;
   promise.finally(() => {
     if (supplySnapshotInFlight === promise) supplySnapshotInFlight = null;
@@ -609,11 +1133,11 @@ function drainUpgradePlanning() {
   const started = Date.now();
   const ticket = { key };
   upgradePlanningInFlight = ticket;
-  let worker, timer, settled = false;
+  let worker = null, timer = null, settled = false;
   const finish = (rows, error) => {
     if (settled) return;
     settled = true;
-    clearTimeout(timer);
+    if (timer) clearTimeout(timer);
     const release = () => {
       if (upgradePlanningInFlight === ticket) upgradePlanningInFlight = null;
       scheduleUpgradePlanning();
@@ -638,10 +1162,8 @@ function drainUpgradePlanning() {
     const db = openMarketDatabase();
     if (!db || !db.filePath) return finish(null, "market reader not ready");
     const { Worker } = require("node:worker_threads");
-    worker = new Worker(path.join(__dirname, "playerBotMarketSnapshot.worker.js"), {
-      workerData: { file: db.filePath, needs, hubs, listing, referenceIDs, colony, regions: getMarketSupplyRegionIDs() },
-    });
-    worker.once("message", result => {
+    const mirror = getMarketMirror(db, ADVISORY_MIRROR_OPTIONS);
+    const handleResult = (result, seedOnly) => {
       try {
         if (!result || !result.ok || !Array.isArray(result.candidates) ||
             result.candidates.length > UPGRADE_PLANNING_MAX_ROWS) return finish(null, result && result.error);
@@ -652,12 +1174,23 @@ function drainUpgradePlanning() {
                 byID.get(id).seedPrice < 0 || !Number.isFinite(byID.get(id).jitaPrice) || byID.get(id).jitaPrice < 0)) {
             return finish(null, "invalid reference-price snapshot");
           }
-          // Populate the original 30-second scalar cache only if it is still
-          // fresh, without replacing a more recent synchronous observation.
-          if (Date.now() - started < MARKET_SUPPLY_CACHE_MS) {
+          if (seedOnly) {
+            const liveMirror = getMarketMirror(db, ADVISORY_MIRROR_OPTIONS) || mirror;
+            const ownerZeroMap = liveMirror ? getMirrorSellIndex(liveMirror).ownerZeroMinPriceByType : null;
+            if (ownerZeroMap && ownerZeroMap.size > 0) {
+              for (const row of result.candidates) {
+                const mirrorOwnerZero = Number(ownerZeroMap.get(row.typeID)) || 0;
+                if (mirrorOwnerZero > 0) {
+                  row.seedPrice = row.seedPrice > 0 ? Math.min(row.seedPrice, mirrorOwnerZero) : mirrorOwnerZero;
+                  if (row.seedPrice > 0) row.jitaPrice = 0;
+                }
+              }
+            }
+          }
+          if (Date.now() - started < SEED_STOCK_SUPPLY_CACHE_MS) {
             for (const row of result.candidates) {
               if ((seedReferenceCache.get(row.typeID)?.readAt ?? -Infinity) <= started) {
-                writeMarketSupplyCache(seedReferenceCache, row.typeID, row.seedPrice, started);
+                writeSeedStockSupplyCache(seedReferenceCache, row.typeID, row.seedPrice, started);
               }
             }
           }
@@ -668,9 +1201,67 @@ function drainUpgradePlanning() {
             !Number.isFinite(row.price) || row.price <= 0 || row.price > colony.maxPrice)) {
             return finish(null, "invalid colony supply snapshot");
           }
+          if (seedOnly) {
+            const liveMirror = getMarketMirror(db, ADVISORY_MIRROR_OPTIONS) || mirror;
+            const mirrorOffers = liveMirror ? getMirrorSellOffersForType(liveMirror, colony.typeID) : EMPTY_SELL_OFFERS;
+            if (mirrorOffers.length) {
+              const byStation = new Map();
+              for (let i = 0; i < result.candidates.length; i += 1) {
+                const row = result.candidates[i];
+                byStation.set(row.stationID, row.price);
+              }
+              for (let i = 0; i < mirrorOffers.length; i += 1) {
+                const offer = mirrorOffers[i];
+                if (!offer || !Number.isSafeInteger(offer.stationID) || offer.stationID <= 0) continue;
+                if (!Number.isFinite(offer.price) || offer.price <= 0 || offer.price > colony.maxPrice) continue;
+                if (!(offer.quantity >= 1)) continue;
+                const prev = byStation.get(offer.stationID);
+                if (prev === undefined || offer.price < prev) byStation.set(offer.stationID, offer.price);
+              }
+              if (byStation.size > 40000) return finish(null, "Colony supply snapshot row budget exceeded");
+              const merged = [];
+              for (const [stationID, price] of byStation) merged.push({ stationID, price });
+              return finish(merged);
+            }
+          }
           return finish(result.candidates);
         }
-        if (hubs || listing) return finish(result.candidates);
+        if (listing) {
+          if (seedOnly) {
+            const liveMirror = getMarketMirror(db, ADVISORY_MIRROR_OPTIONS) || mirror;
+            const seedAsks = result.candidates;
+            const mirrorAsks = liveMirror ? getMirrorSellOffersForType(liveMirror, listing.typeID) : EMPTY_SELL_OFFERS;
+            const combinedAsks = [];
+            for (let i = 0; i < seedAsks.length; i += 1) combinedAsks.push(seedAsks[i]);
+            for (let i = 0; i < mirrorAsks.length; i += 1) {
+              const row = mirrorAsks[i];
+              if (!row || !row.stationID || !(row.price > 0) || !(row.quantity > 0)) continue;
+              if (listing.regionID && row.regionID && row.regionID !== listing.regionID) continue;
+              combinedAsks.push(row);
+            }
+            const best = new Map();
+            for (let index = 0; index < combinedAsks.length; index += 1) {
+              const row = combinedAsks[index];
+              const k = `${row.stationID}:${row.ownerID}`;
+              const prev = best.get(k);
+              if (prev === undefined || row.price < combinedAsks[prev].price) best.set(k, index);
+            }
+            const merged = [...best.values()].sort((a, b) => a - b).map((index) => combinedAsks[index]);
+            if (liveMirror && typeof liveMirror.getBuyBucket === "function") {
+              const botOwnersSet = new Set(Array.isArray(listing.botOwnerIDs) ? listing.botOwnerIDs : []);
+              const ownerSig = getBotOwnerSignature(botOwnersSet);
+              const bucket = liveMirror.getBuyBucket(ownerSig, botOwnersSet);
+              const rawBids = selectBuyOrderRows(bucket, 100, listing.typeID, listing.regionID);
+              for (let i = 0; i < rawBids.length; i += 1) {
+                merged.push({ ...rawBids[i], listingBid: true });
+              }
+            }
+            if (merged.length > 40000) return finish(null, "Listing snapshot row budget exceeded");
+            return finish(merged);
+          }
+          return finish(result.candidates);
+        }
+        if (hubs) return finish(result.candidates);
         const rows = result.candidates.map(row => ({
           ...row, isJita: Boolean(isJitaStation(row.stationID)),
         })).sort((left, right) =>
@@ -681,10 +1272,52 @@ function drainUpgradePlanning() {
           left.stationID - right.stationID);
         finish(rows);
       } catch (error) { finish(null, error.message); }
+    };
+
+    if (supportsPersistentSnapshotWorker(Worker)) {
+      const seedOnly = Boolean(mirror);
+      const taskPayload = {
+        needs,
+        hubs,
+        listing,
+        referenceIDs,
+        colony,
+        regions: getMarketSupplyRegionIDs(),
+        seedOnly,
+      };
+      if (seedOnly && Array.isArray(needs) && needs.length) {
+        const ids = [...new Set(needs.map((need) => need.typeID))];
+        const hubSet = Array.isArray(hubs) ? new Set(hubs) : null;
+        const mirrorOffers = [];
+        for (let i = 0; i < ids.length; i += 1) {
+          const id = ids[i];
+          const offers = getMirrorSellOffersForType(mirror, id);
+          if (!offers.length) continue;
+          const filtered = hubSet ? offers.filter((row) => hubSet.has(row.stationID)) : offers;
+          if (filtered.length) mirrorOffers.push([id, filtered]);
+        }
+        if (mirrorOffers.length) taskPayload.mirrorOffers = mirrorOffers;
+      }
+      runPersistentSnapshotTask(db.filePath, taskPayload, SNAPSHOT_WORKER_TIMEOUT_MS).then(
+        (result) => handleResult(result, seedOnly),
+        (error) => finish(null, error && error.message ? error.message : String(error)),
+      );
+      return;
+    }
+
+    worker = new Worker(MARKET_SNAPSHOT_WORKER_PATH, {
+      execArgv: [],
+      env: {
+        ...process.env,
+        NODE_OPTIONS: "",
+      },
+      resourceLimits: { maxOldGenerationSizeMb: 128 },
+      workerData: { file: db.filePath, needs, hubs, listing, referenceIDs, colony, regions: getMarketSupplyRegionIDs() },
     });
+    worker.once("message", result => handleResult(result, false));
     worker.once("error", error => finish(null, error.message));
     worker.once("exit", () => finish(null, "worker exited"));
-    timer = setTimeout(() => finish(null, "worker timed out"), 60_000);
+    timer = setTimeout(() => finish(null, "worker timed out"), SNAPSHOT_WORKER_TIMEOUT_MS);
     timer.unref();
     worker.unref();
   } catch (error) { finish(null, error.message); }
@@ -779,6 +1412,19 @@ function getListingPlanningPrice(options = {}) {
       asks: entry.rows.filter(row => !row.listingBid),
       bids: entry.rows.filter(row => row.listingBid),
     }) };
+  }
+  const warmSeedOffers = readSeedStockSupplyCache(seedStockSupplyCache, typeID);
+  if (warmSeedOffers !== null) {
+    try {
+      const db = openMarketDatabase();
+      const mirror = getMarketMirror(db, ADVISORY_MIRROR_OPTIONS);
+      if (mirror) {
+        const { asks, bids } = buildListingRowsFromRam(typeID, regionID, warmSeedOffers, mirror, options.botOwnerIDs);
+        return { ready: true, pricing: getListingReferencePrice({ ...options, asks, bids }) };
+      }
+    } catch (_) {
+      // Fall through to async snapshot queue.
+    }
   }
   removeUpgradePlanningEntry(key);
   if (upgradePlanningInFlight?.key !== key && !upgradePlanningPending.has(key) &&
@@ -931,7 +1577,7 @@ function listBotSellOrdersInJita() {
   try {
     const db = openMarketDatabase();
     if (!db) return [];
-    const mirror = getMarketMirror(db);
+    const mirror = getMarketMirror(db, ADVISORY_MIRROR_OPTIONS);
     if (mirror) {
       const filtered = filterBotOwnedRows(mirror.openSellOrdersJita);
       return filtered.map((row) => ({ ...row }));
@@ -1070,7 +1716,7 @@ function listOpenBuyOrders(ownerID, stationID = 0, typeID = 0) {
 function listOpenOrdersForOwner(ownerID) {
   try {
     const db = openMarketDatabase();
-    const mirror = getMarketMirror(db);
+    const mirror = getMarketMirror(db, ADVISORY_MIRROR_OPTIONS);
     if (mirror) {
       const numOwnerID = Number(ownerID);
       const ownerRows = Number.isFinite(numOwnerID) ? mirror.openByOwner.get(numOwnerID) : null;
@@ -1108,6 +1754,55 @@ function listOpenOrdersForOwner(ownerID) {
 function listOpenOrdersForOwnerDetailed(ownerID) {
   try {
     const db = openMarketDatabase();
+    const mirror = getMarketMirror(db, ADVISORY_MIRROR_OPTIONS);
+    if (mirror && mirror.openByOwner instanceof Map) {
+      const numOwnerID = Number(ownerID);
+      const ownerRows = Number.isFinite(numOwnerID) ? mirror.openByOwner.get(numOwnerID) : null;
+      if (!ownerRows || ownerRows.length === 0) return [];
+      const orders = [];
+      let complete = true;
+      for (let i = 0; i < ownerRows.length; i += 1) {
+        const row = ownerRows[i];
+        if (!row) continue;
+        if (
+          row.owner_id !== null && Number(row.owner_id) === numOwnerID &&
+          isValidCorpFlag(row.is_corp) &&
+          row.state === "open"
+        ) {
+          if (
+            row.order_id === undefined ||
+            row.bid === undefined ||
+            row.station_id === undefined ||
+            row.type_id === undefined ||
+            row.price === undefined ||
+            row.vol_entered === undefined ||
+            row.vol_remaining === undefined ||
+            row.escrow === undefined ||
+            row.issued_at === undefined ||
+            row.updated_at === undefined
+          ) {
+            complete = false;
+            break;
+          }
+          orders.push({
+            order_id: row.order_id,
+            bid: row.bid,
+            station_id: row.station_id,
+            type_id: row.type_id,
+            price: row.price,
+            vol_entered: row.vol_entered,
+            vol_remaining: row.vol_remaining,
+            escrow: row.escrow,
+            issued_at: row.issued_at,
+            updated_at: row.updated_at,
+          });
+        }
+      }
+      if (complete) {
+        orders.sort(compareMirrorDetailedOrderRows);
+        return orders;
+      }
+    }
     return getPreparedStatement(
       db,
       "SELECT order_id, bid, station_id, type_id, price, vol_entered, vol_remaining, escrow, issued_at, updated_at " +
@@ -1123,7 +1818,7 @@ function listOpenOrdersForOwnerDetailed(ownerID) {
 function getJitaReferencePrice(typeID) {
   try {
     const db = openMarketDatabase();
-    const mirror = getMarketMirror(db);
+    const mirror = getMarketMirror(db, ADVISORY_MIRROR_OPTIONS);
     if (mirror) {
       const price = Number(mirror.jitaSeedPriceByType.get(Number(typeID)));
       return Number.isFinite(price) && price > 0 ? price : 0;
@@ -1239,6 +1934,7 @@ module.exports = {
   getBotOwnerIDs,
   getListingReferencePrice,
   getListingPlanningPrice,
+  shutdownSnapshotWorker,
   _testing: {
     scoreSellStationsForPackage,
     selectBestJitaSeedStation,
@@ -1251,6 +1947,27 @@ module.exports = {
     querySellOffers,
     MARKET_SUPPLY_CACHE_MAX_ENTRIES,
     MARKET_SUPPLY_CACHE_MS,
+    ADVISORY_MIRROR_MAX_STALE_MS,
+    SEED_STOCK_SUPPLY_CACHE_MS,
+    seedStockSupplyCache,
+    seedReferenceCache,
+    seedHasOfferCache,
+    stationSeedStockCache,
+    readSeedStockSupplyCache,
+    writeSeedStockSupplyCache,
+    buildSeedStockOffersQuery,
+    buildSeedReferencePriceQuery,
+    querySeedStockOffers,
+    getMirrorSellIndex,
+    getMirrorSellOffersForType,
+    shutdownSnapshotWorker,
+    getSnapshotWorkerState: () => ({
+      active: Boolean(snapshotWorkerClient.worker),
+      spawnCount: snapshotWorkerClient.spawnCount,
+      filePath: snapshotWorkerClient.filePath,
+      inFlight: Boolean(snapshotWorkerClient.inFlight),
+    }),
+    querySnapshotWorkerDiagnostics,
   },
 };
 

@@ -37,6 +37,29 @@ const MAX_SYSTEMS = 60;
 const MAX_ROUTES = 40;
 let lastPassAt = 0;
 const stats = { pairs: 0, lastNote: "" };
+const REFUSED_PAIRS_MAX = 512;
+const REFUSAL_BACKOFF_MS = Object.freeze([6 * 3600_000, 24 * 3600_000, 72 * 3600_000]);
+const refusedPairs = new Map();
+
+function pairKey(systemA, systemB) {
+  const a = positive(systemA);
+  const b = positive(systemB);
+  return a <= b ? `${a}:${b}` : `${b}:${a}`;
+}
+
+function recordRefusedPair(systemA, systemB, reason, now = deps.now()) {
+  const key = pairKey(systemA, systemB);
+  const prev = refusedPairs.get(key);
+  const count = (prev ? Number(prev.count) || 0 : 0) + 1;
+  const backoffMs = REFUSAL_BACKOFF_MS[Math.min(REFUSAL_BACKOFF_MS.length - 1, Math.max(0, count - 1))];
+  const entry = { count, untilMs: now + backoffMs, reason: String(reason || "unknown").slice(0, 120) };
+  refusedPairs.delete(key);
+  while (refusedPairs.size >= REFUSED_PAIRS_MAX) {
+    refusedPairs.delete(refusedPairs.keys().next().value);
+  }
+  refusedPairs.set(key, entry);
+  return entry;
+}
 
 const positive = (value) => { const n = Math.trunc(Number(value)); return Number.isSafeInteger(n) && n > 0 ? n : 0; };
 
@@ -63,7 +86,7 @@ function hubSystems(allianceID) {
 }
 
 // The best new pair: free systems, within range, the most jumps saved.
-function bestPair(systems) {
+function bestPair(systems, now = deps.now()) {
   const free = systems.filter((system) => !system.bridge);
   let best = null;
   // Light years are cheap; routes are not: at most MAX_ROUTES a pass.
@@ -72,6 +95,8 @@ function bestPair(systems) {
     for (let j = i + 1; j < free.length; j += 1) {
       const a = free[i];
       const b = free[j];
+      const refused = refusedPairs.get(pairKey(a.systemID, b.systemID));
+      if (refused && Number(refused.untilMs) > now) continue;
       let ly = Infinity;
       try {
         const distance = deps.capacitor().getClientLightYearDistance(a.systemID, b.systemID);
@@ -94,6 +119,15 @@ function bestPair(systems) {
 
 function priceOf(typeID) {
   try { return Number(deps.outfit().priceOf(typeID)) || 0; } catch (_) { return 0; }
+}
+
+function canAfford(corporationID, amount) {
+  if (!(amount > 0)) return true;
+  try {
+    const wallet = deps.corpWallet();
+    const balance = Number(wallet.getCorporationWalletBalance(corporationID, 1000)) || 0;
+    return balance * 0.8 >= amount;
+  } catch (_) { return false; }
 }
 
 // The corporation pays for both bridges; false when it cannot.
@@ -132,7 +166,7 @@ async function tick(allianceIDs = [], now = deps.now(), options = {}) {
     const systems = hubSystems(allianceID);
     if (systems.length < 2) continue;
     if (systems.filter((system) => system.bridge).length >= MAX_PAIRS * 2) continue;
-    const pair = bestPair(systems);
+    const pair = bestPair(systems, now);
     if (!pair) continue;
     // Both systems must be held by bot corporations: a player's system never
     // gets a bridge it did not ask for.
@@ -141,7 +175,7 @@ async function tick(allianceIDs = [], now = deps.now(), options = {}) {
     try { isBot = deps.styles().isBotCorporation(payer) && deps.styles().isBotCorporation(pair.b.corporationID); } catch (_) { isBot = false; }
     if (!isBot) continue;
     const cost = priceOf(ANSIBLEX_TYPE_ID) * 2;
-    if (!(await pay(payer, cost, "Ansiblex Jump Bridge pair"))) { stats.lastNote = `corporation ${payer} cannot pay for an Ansiblex pair`; continue; }
+    if (!canAfford(payer, cost)) { stats.lastNote = `corporation ${payer} cannot pay for an Ansiblex pair`; continue; }
     let first = null;
     let second = null;
     try { first = deploy(pair.a, pair.b, allianceID); } catch (error) { first = { success: false, errorMsg: String(error && error.message || error) }; }
@@ -149,11 +183,14 @@ async function tick(allianceIDs = [], now = deps.now(), options = {}) {
       try { second = deploy(pair.b, pair.a, allianceID); } catch (error) { second = { success: false, errorMsg: String(error && error.message || error) }; }
     }
     if (!first || !first.success || !second || !second.success) {
-      stats.lastNote = `Ansiblex pair ${pair.a.systemID}-${pair.b.systemID} refused: ${(first && first.errorMsg) || (second && second.errorMsg) || "unknown"}`;
+      const reason = (first && first.errorMsg) || (second && second.errorMsg) || "unknown";
+      recordRefusedPair(pair.a.systemID, pair.b.systemID, reason, now);
+      stats.lastNote = `Ansiblex pair ${pair.a.systemID}-${pair.b.systemID} refused: ${reason}`;
       try { deps.logger().warn(`[PlayerBots] ${stats.lastNote}.`); } catch (_) { /* quiet */ }
       require("./playerBotFeatureLog").note("ansiblex", "refused", stats.lastNote, "warn");
       continue;
     }
+    if (!(await pay(payer, cost, "Ansiblex Jump Bridge pair"))) { stats.lastNote = `corporation ${payer} cannot pay for an Ansiblex pair`; continue; }
     pairs += 1;
     stats.pairs += 1;
     require("./playerBotFeatureLog").note("ansiblex", "linked", `alliance ${allianceID}: ${pair.a.systemID} <-> ${pair.b.systemID} (${pair.jumps} jumps, ${pair.ly.toFixed(1)} ly)`);
@@ -169,4 +206,4 @@ async function tick(allianceIDs = [], now = deps.now(), options = {}) {
 
 function summary() { return { ...stats }; }
 
-module.exports = { enabled, tick, summary, _testing: { deps, bestPair, hubSystems, reset() { lastPassAt = 0; stats.pairs = 0; stats.lastNote = ""; } } };
+module.exports = { enabled, tick, summary, _testing: { deps, bestPair, hubSystems, refusedPairs, pairKey, recordRefusedPair, canAfford, REFUSAL_BACKOFF_MS, reset() { lastPassAt = 0; stats.pairs = 0; stats.lastNote = ""; refusedPairs.clear(); } } };

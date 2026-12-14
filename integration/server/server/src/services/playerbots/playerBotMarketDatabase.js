@@ -53,6 +53,13 @@ function createMarketReader(options) {
     try {
       const file = resolveMarketDatabase(repoRoot, env);
       pending = openDatabase(file);
+      try {
+        if (pending && typeof pending.exec === "function") {
+          pending.exec("PRAGMA cache_size = -32768; PRAGMA temp_store = MEMORY; PRAGMA mmap_size = 0;");
+        }
+      } catch (_) {
+        // Mock/custom database objects in tests may not support PRAGMA statements.
+      }
       pending.prepare("SELECT order_id, owner_id, state, bid, vol_remaining FROM market_orders LIMIT 0").all();
       pending.prepare("SELECT station_id, type_id, quantity, region_id FROM seed_stock LIMIT 0").all();
       database = pending;
