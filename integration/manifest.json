@@ -1232,8 +1232,8 @@
     "server/src/services/playerbots/playerBotMemoryKeeper.js": {
       "baseSha256": null,
       "subsystem": "playerbots-core",
-      "sourceSha256": "2ab139b064f5df1ac20ed239460fb501f6429843594bcbc4ddba3df27c4ec10a",
-      "overlaySha256": "2ab139b064f5df1ac20ed239460fb501f6429843594bcbc4ddba3df27c4ec10a"
+      "sourceSha256": "474a5165bec6dc765834bd42b4279d61e1f2cf9568ac9ad8a5b439bb925b370b",
+      "overlaySha256": "474a5165bec6dc765834bd42b4279d61e1f2cf9568ac9ad8a5b439bb925b370b"
     },
     "server/src/services/playerbots/playerBotMinerDefenseRuntime.js": {
       "baseSha256": null,

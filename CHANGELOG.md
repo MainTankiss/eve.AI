@@ -230,6 +230,12 @@ After a restart, give it about an hour before the combat pilots look busy.
 - **Memory relief backs off.** When dropping caches doesn't bring memory down,
   the server waits longer before trying again instead of rebuilding them every
   ten minutes.
+- **Fixed: the heap grew by about 1.7 GB an hour with ~2,000 bots (#87).** The
+  memory relief dropped each character's skill map but never the expert-system
+  projection cache built from those maps; its clear function is never called
+  anywhere else, so every key ever used stayed forever (the keys embed a global
+  counter that only moves forward, so old entries are never replaced). A trim
+  now clears both together.
 - **Fixed:** corporation markets couldn't work out what to stock ("getUpgradePackageNeeds
   is not a function"); ship upgrades held on "Saved module is not fitted in
   slot 11" when a module had moved to another free slot; agent mission pilots

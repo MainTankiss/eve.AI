@@ -9,13 +9,14 @@ const root = process.env.EVEJS_ROOT;
 const file = root && path.join(root, "server/src/services/playerbots/playerBotMemoryKeeper.js");
 const ready = Boolean(file && fs.existsSync(file));
 
-test("above the mark the skill maps and docked bots' fitting snapshots are dropped, at most every ten minutes", { skip: !ready }, () => {
+test("above the mark the skill maps, expert projections and docked bots' fitting snapshots are dropped, at most every ten minutes", { skip: !ready }, () => {
   delete require.cache[require.resolve(file)];
   const keeper = require(file);
   const { deps } = keeper._testing;
-  const world = { percent: 50, cleared: 0, dropped: [] };
+  const world = { percent: 50, cleared: 0, projectionsCleared: 0, dropped: [] };
   deps.heap = () => world.percent;
   deps.skills = () => ({ clearCachedCharacterSkillMaps: () => { world.cleared += 1; } });
+  deps.expertProjections = () => ({ clearExpertSystemProjectionCache: () => { world.projectionsCleared += 1; } });
   deps.fitting = () => ({ invalidateShipFittingSnapshot: (characterID, shipID, options) => { world.dropped.push(`${characterID}:${shipID}:${options.assumeActiveShipModules ? "active" : "passive"}`); return options.assumeActiveShipModules ? {} : null; } });
   deps.bots = () => ({ listBots: () => [{ characterID: 1 }, { characterID: 2 }, { characterID: 3 }] });
   deps.characters = () => ({ getCharacterRecord: (id) => ({ shipID: id === 3 ? 0 : id * 100 }) });
@@ -26,6 +27,7 @@ test("above the mark the skill maps and docked bots' fitting snapshots are dropp
   world.percent = 91;
   assert.equal(keeper.check(1_000_000), true);
   assert.equal(world.cleared, 1);
+  assert.equal(world.projectionsCleared, 1, "the projection cache is cleared with the skill maps");
   assert.deepEqual(world.dropped, ["1:100:active", "1:100:passive"], "the pilot in space keeps its snapshot; no ship, nothing to drop");
   assert.equal(keeper.status().snapshotsDropped, 1);
   assert.equal(keeper.check(1_000_000 + 5 * 60_000), false, "not again within ten minutes");
