@@ -1,7 +1,9 @@
 "use strict";
 
-// Memory relief. EveJS keeps two caches that have no size limit and are
-// keyed by character or ship: each character's skill map (skillState) and
+// Memory relief. EveJS keeps three caches that have no size limit and are
+// keyed by character or ship: each character's skill map (skillState), the
+// expert-system projection cache built from those maps
+// (expertSystemProjection, whose clear function nothing else ever calls), and
 // each ship's fitting snapshot (fittingRuntime). They are sized for a few
 // players; thousands of bots fill them until the heap sits near its limit
 // and the server spends its time collecting garbage (seconds-long freezes).
@@ -10,7 +12,8 @@
 // (EVEJS_PLAYER_BOTS_MEMORY_TRIM_AT, default 70), at most once in
 // TRIM_EVERY_MS:
 //   - every cached skill map is dropped (the server rebuilds one the next
-//     time that character's skills are read), and
+//     time that character's skills are read) and with it the expert-system
+//     projections built from those maps, and
 //   - the fitting snapshots of bots that are not in space are dropped, a
 //     slice of the roster at a time.
 // Both are caches: dropping them costs a rebuild on next use, nothing else.
@@ -31,6 +34,7 @@ const SNAPSHOT_SLICE = 4_000;
 const lazy = (path) => { let cached; return () => (cached ||= require(path)); };
 const deps = {
   skills: lazy("../skills/skillState"),
+  expertProjections: lazy("../skills/expertSystems/expertSystemProjection"),
   fitting: lazy("../../_secondary/fitting/fittingRuntime"),
   bots: lazy("./playerBotRuntime"),
   characters: lazy("../character/characterState"),
@@ -62,6 +66,7 @@ function trim(percent, now = Date.now()) {
   lastTrimAt = now;
   stats.trims += 1;
   try { deps.skills().clearCachedCharacterSkillMaps(); } catch (_) { /* an older server */ }
+  try { deps.expertProjections().clearExpertSystemProjectionCache(); } catch (_) { /* an older server */ }
   let dropped = 0;
   try {
     const fitting = deps.fitting();
@@ -84,7 +89,7 @@ function trim(percent, now = Date.now()) {
     cursor = end >= roster.length ? 0 : end;
   } catch (_) { /* skill maps were still dropped */ }
   stats.snapshotsDropped += dropped;
-  stats.lastNote = `heap at ${percent}% of its limit: dropped the cached skill maps and ${dropped} fitting snapshot(s) of docked bots`;
+  stats.lastNote = `heap at ${percent}% of its limit: dropped the cached skill maps, their expert-system projections and ${dropped} fitting snapshot(s) of docked bots`;
   try { deps.logger().warn(`[PlayerBots] Memory: ${stats.lastNote}.`); } catch (_) { /* logging is a bonus */ }
   return dropped;
 }
