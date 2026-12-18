@@ -49,6 +49,7 @@ const FLEET_TYPES = Object.freeze({
   }),
 });
 const TYPE_KEYS = Object.freeze(Object.keys(FLEET_TYPES));
+const TYPE_ALIASES = Object.freeze({ logi: "combat", logistics: "combat" });
 
 const STEP_MS = 4_000;
 const DOCKED_WATCH_MS = 3_000;
@@ -148,6 +149,15 @@ function blankFits() {
   return Object.fromEntries(TYPE_KEYS.map((key) => [key, 0]));
 }
 
+function blankFitSpend() {
+  return Object.fromEntries(TYPE_KEYS.map((key) => [key, null]));
+}
+
+function spendCap(value) {
+  const number = Number(value);
+  return Number.isFinite(number) && number > 0 ? Math.round(number * 100) / 100 : null;
+}
+
 function normalizeDoctrine(raw) {
   const commanderID = positive(raw && raw.commanderID);
   if (!commanderID) return null;
@@ -158,7 +168,9 @@ function normalizeDoctrine(raw) {
     commanderID,
     fleetType: TYPE_KEYS.includes(raw.fleetType) ? raw.fleetType : "",
     fits,
+    fitSpend: Object.fromEntries(TYPE_KEYS.map((key) => [key, spendCap(raw.fitSpend && raw.fitSpend[key])])),
     active: raw.active === true && TYPE_KEYS.includes(raw.fleetType),
+    cap: positive(raw.cap) || null,
     botIDs: selected && selected.length ? selected : null,
     updatedAt: String(raw.updatedAt || ""),
   };
@@ -189,7 +201,7 @@ function saveDoctrine(doctrine) {
   if (doctrine.autonomous) return doctrine;
   const repo = getRepo();
   const result = repo.write(TABLE, `/${DOCTRINE_PREFIX}${doctrine.commanderID}`, {
-    playerBotFleetDoctrine: { ...doctrine, fits: { ...doctrine.fits }, botIDs: doctrine.botIDs ? [...doctrine.botIDs] : null },
+    playerBotFleetDoctrine: { ...doctrine, fits: { ...doctrine.fits }, fitSpend: { ...doctrine.fitSpend }, botIDs: doctrine.botIDs ? [...doctrine.botIDs] : null },
   });
   if (result && result.success === false) throw new Error(result.errorMsg || "PLAYERBOT_FLEET_SETTINGS_WRITE_FAILED");
   flushFleetDoctrineTable(repo);
@@ -290,9 +302,9 @@ function fleetOfCommander(commanderID) {
 
 function selectedBots(doctrine, fleet) {
   const bots = memberIDs(fleet).filter((id) => id !== doctrine.commanderID && isBotID(id));
-  if (!doctrine.botIDs) return bots;
-  const chosen = new Set(doctrine.botIDs);
-  return bots.filter((id) => chosen.has(id));
+  const chosen = doctrine.botIDs ? new Set(doctrine.botIDs) : null;
+  const list = chosen ? bots.filter((id) => chosen.has(id)) : bots;
+  return doctrine.cap > 0 ? list.slice(0, positive(doctrine.cap)) : list;
 }
 
 function readCommander(commanderID) {
@@ -1268,7 +1280,7 @@ function refitFor(doctrine, bot, state, previous) {
       corporationID: positive(character.corporationID),
       allianceID: positive(character.allianceID),
     };
-    result = operations.startSavedFitting(bot.characterName, fittingID, requester, null, {
+    result = operations.startSavedFitting(bot.characterName, fittingID, requester, (doctrine.fitSpend && doctrine.fitSpend[fleetType]) || null, {
       fleetDutyCommanderID: doctrine.commanderID,
     });
   } else {
@@ -2860,7 +2872,7 @@ function runCommand(body = {}) {
   if (error) return error;
   const action = String(body.action || "").toLowerCase();
   const args = body.args && typeof body.args === "object" ? body.args : {};
-  const doctrine = { ...doctrineFor(id), fits: { ...doctrineFor(id).fits } };
+  const doctrine = { ...doctrineFor(id), fits: { ...doctrineFor(id).fits }, fitSpend: { ...doctrineFor(id).fitSpend } };
   if (action === "set-type") {
     const type = String(args.fleetType || "").toLowerCase();
     if (!TYPE_KEYS.includes(type)) return fail("Choose mining, combat, hauling or escort.");
@@ -2881,6 +2893,7 @@ function runCommand(body = {}) {
       if (!planned || !planned.success) return fail(`That fitting cannot be used: ${planned && planned.message || "unknown problem"}`);
     }
     doctrine.fits[type] = fittingID;
+    doctrine.fitSpend[type] = spendCap(args.maxSpend);
     saveDoctrine(doctrine);
     for (const botID of fleet ? selectedBots(doctrine, fleet) : []) memberState(botID).refitAttempts = 0;
     return { success: true, message: fittingID ? `${FLEET_TYPES[type].label} fleets use saved fitting ${fittingID}.` : `${FLEET_TYPES[type].label} fleets use the built-in fit.`, doctrine };
@@ -2890,6 +2903,7 @@ function runCommand(body = {}) {
     if (!fleet) return fail("The commander is not leading a fleet right now.");
     doctrine.active = true;
     doctrine.botIDs = toBotIDs(args.botIDs);
+    doctrine.cap = positive(args.cap) || null;
     saveDoctrine(doctrine);
     for (const botID of selectedBots(doctrine, fleet)) {
       const state = memberState(botID);
@@ -2936,6 +2950,40 @@ function runCommand(body = {}) {
     return { success: true, message: stopped ? `Asked ${stopped} bot(s) to stop their own work and join the fleet.` : "No bot had other work to stop." };
   }
   return fail("Unknown fleet command.");
+}
+
+function advertiseFromChat(commanderID, options = {}) {
+  const { id, error } = resolveCommanderFleet(commanderID);
+  if (error) return error;
+  let fleetType = "";
+  let cap = positive(options.cap) || 0;
+  for (const word of String(options.types || "").toLowerCase().split(/[\s,+]+/).filter(Boolean)) {
+    const type = TYPE_KEYS.includes(word) ? word : TYPE_ALIASES[word] || "";
+    if (type) {
+      if (!fleetType) fleetType = type;
+      continue;
+    }
+    if (!cap && /^\d+$/.test(word)) {
+      cap = positive(word);
+      continue;
+    }
+    return fail("Choose mining, combat, hauling or escort.");
+  }
+  if (!fleetType) return fail("Choose mining, combat, hauling or escort.");
+  const set = runCommand({ commanderID: id, action: "set-type", args: { fleetType } });
+  if (!set.success) return set;
+  return runCommand({ commanderID: id, action: "start", args: cap ? { cap } : {} });
+}
+
+function fitFromChat(commanderID, options = {}) {
+  const { id, error } = resolveCommanderFleet(commanderID);
+  if (error) return error;
+  const doctrine = doctrineFor(id);
+  return runCommand({
+    commanderID: id,
+    action: "set-fit",
+    args: { fleetType: doctrine.fleetType, fittingID: options.fittingID, maxSpend: options.maxSpend },
+  });
 }
 
 function listCommanderFittings(commanderID) {
@@ -3096,6 +3144,8 @@ module.exports = {
   reconcile,
   reconcileDurable,
   runCommand,
+  advertiseFromChat,
+  fitFromChat,
   shipFitsJob,
   commandShipStep,
   standDownCommand,

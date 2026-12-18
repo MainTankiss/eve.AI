@@ -126,7 +126,7 @@ function world(overrides = {}) {
       },
       startFleetDuty: (name, commanderID, options) => { log("startFleetDuty", name, commanderID, options); return { success: true }; },
       startShipUpgrade: (name, role, options) => { log("startShipUpgrade", name, role, options); return { success: true, message: "buying" }; },
-      startSavedFitting: (name, fittingID, requester, max, options) => { log("startSavedFitting", name, fittingID, requester.characterID, options); return { success: true, message: "fitting" }; },
+      startSavedFitting: (name, fittingID, requester, max, options) => { log("startSavedFitting", name, fittingID, requester.characterID, max, options); return { success: true, message: "fitting" }; },
       hasRoleShipFit: (bot, role) => (overrides.roleFits || []).includes(role),
       getMiningModules: () => (overrides.lasers === false ? [] : [{ itemID: 61 }]),
     },
@@ -312,6 +312,54 @@ test("a person, never a bot, is the fleet commander", () => {
   assert.equal(w.runtime._testing.commanderOfFleet(w.fleet), FC, "a bot boss hands command to the first person");
 });
 
+test("chat advertise and fit commands set the duty without new plumbing", () => {
+  const w = world();
+  assert.match(w.runtime.advertiseFromChat(FC).message, /mining, combat, hauling or escort/);
+  assert.match(w.runtime.advertiseFromChat(BOT, { types: "combat" }).message, /Bots cannot command/);
+  assert.match(w.runtime.advertiseFromChat(FC, { types: "mining, combat" }).message, /bot\(s\) are on mining duty/, "the first listed type wins");
+  assert.match(w.runtime.advertiseFromChat(FC, { types: "haul a mining fleet" }).message, /mining, combat, hauling or escort/, "unknown words are rejected");
+  assert.match(w.runtime.advertiseFromChat(FC, { types: "logi" }).message, /combat duty/);
+  assert.match(w.runtime.advertiseFromChat(FC, { types: "mining+logistics" }).message, /mining duty/, "plus-separated lists and aliases parse");
+  const stored = plain(w.rows.get(`_playerBotFleetDoctrine_${FC}`).playerBotFleetDoctrine);
+  assert.equal(stored.fleetType, "mining", "the last advertise leaves the doctrine on its type");
+  assert.equal(stored.active, true);
+
+  assert.match(w.runtime.fitFromChat(FC).message, /built-in fit/);
+  const w2 = world();
+  enableDuty(w2, "mining");
+  assert.match(w2.runtime.fitFromChat(BOT2, { fittingID: 4242 }).message, /Bots cannot command/);
+  assert.match(w2.runtime.fitFromChat(FC).message, /built-in fit/);
+  assert.equal(w2.runtime.fitFromChat(FC, { fittingID: 4242 }).success, true);
+});
+
+test("advertise accepts a cap word and an option cap", () => {
+  const w = world();
+  assert.match(w.runtime.advertiseFromChat(FC, { types: "mining 1" }).message, /1 bot\(s\) are on mining duty/);
+  const stored = plain(w.rows.get(`_playerBotFleetDoctrine_${FC}`).playerBotFleetDoctrine);
+  assert.equal(stored.fleetType, "mining");
+  assert.equal(stored.cap, 1);
+  assert.match(w.runtime.advertiseFromChat(FC, { types: "escort + logistics", cap: 2 }).message, /escort duty/);
+  const stored2 = plain(w.rows.get(`_playerBotFleetDoctrine_${FC}`).playerBotFleetDoctrine);
+  assert.equal(stored2.fleetType, "escort");
+  assert.equal(stored2.cap, 2);
+});
+
+test("advertise and fit reset refit attempts and keep duty running", () => {
+  const w = world();
+  w.runtime._testing.memberState(BOT).refitAttempts = 9;
+  assert.match(w.runtime.advertiseFromChat(FC, { types: "mining" }).message, /bot\(s\) are on mining duty/);
+  assert.equal(w.runtime._testing.memberState(BOT).refitAttempts, 0, "advertising restarts duty and clears refit counters");
+  assert.equal(plain(w.rows.get(`_playerBotFleetDoctrine_${FC}`).playerBotFleetDoctrine).active, true);
+
+  w.runtime.fitFromChat(FC, { fittingID: 4242 });
+  assert.equal(w.runtime._testing.memberState(BOT).refitAttempts, 0, "a saved fit clears refit counters too");
+
+  w.operations.set(BOT, { operationID: "OPR", kind: "fleet-duty", status: "completed", commanderID: FC, characterID: BOT, refitNeeded: { fleetType: "mining" } });
+  w.runtime._testing.memberState(BOT).lastStartAtMs = 0;
+  w.runtime.reconcile();
+  assert.equal(w.names("startSavedFitting").at(0)?.[2], 4242, "the duty timer keeps inviting the bot with its fresh counters");
+});
+
 test("idle bots report for duty; mining bots stop; busy bots finish first", () => {
   const w = world();
   enableDuty(w, "mining");
@@ -336,6 +384,45 @@ test("only the chosen bots go on duty", () => {
   assert.equal(w.runtime.isEnrolled(BOT), false);
   assert.equal(w.runtime.isEnrolled(BOT2), true);
   assert.deepEqual(w.names("startFleetDuty").map((call) => call[1]), ["Ilo Kade"]);
+});
+
+test("the start cap keeps only the first bots on duty until it is lifted", () => {
+  const w = world();
+  enableDuty(w);
+  assert.match(w.runtime.runCommand({ commanderID: FC, action: "start", args: { cap: 1 } }).message, /1 bot\(s\) are on mining duty/);
+  const capped = plain(w.rows.get(`_playerBotFleetDoctrine_${FC}`).playerBotFleetDoctrine);
+  assert.equal(capped.cap, 1);
+  assert.equal(capped.botIDs, null);
+  w.runtime.reconcile();
+  assert.equal(w.runtime.isEnrolled(BOT), true);
+  assert.equal(w.runtime.isEnrolled(BOT2), false, "the bot past the cap stays out");
+  assert.deepEqual(w.names("startFleetDuty").map((call) => call[1]), ["Zara Vex"]);
+
+  assert.match(w.runtime.runCommand({ commanderID: FC, action: "start", args: {} }).message, /2 bot\(s\) are on mining duty/, "a start without a cap clears it");
+  const uncapped = plain(w.rows.get(`_playerBotFleetDoctrine_${FC}`).playerBotFleetDoctrine);
+  assert.equal(uncapped.cap, null);
+  w.runtime.reconcile();
+  assert.equal(w.runtime.isEnrolled(BOT), true);
+  assert.equal(w.runtime.isEnrolled(BOT2), true);
+  assert.ok(w.names("startFleetDuty").some((call) => call[1] === "Ilo Kade"));
+});
+
+test("the chat fit command stores a per-type ISK cap and refits honour it", () => {
+  const w = world();
+  enableDuty(w, "combat");
+  assert.equal(w.runtime.fitFromChat(FC, { fittingID: 4242, maxSpend: 150.75 }).success, true);
+  const capped = plain(w.rows.get(`_playerBotFleetDoctrine_${FC}`).playerBotFleetDoctrine);
+  assert.equal(capped.fitSpend.combat, 150.75);
+  assert.equal(capped.fitSpend.mining, null);
+
+  w.runtime._testing.memberState(BOT).lastStartAtMs = 0;
+  w.operations.set(BOT, { operationID: "OPH", kind: "fleet-duty", status: "completed", commanderID: FC, characterID: BOT, refitNeeded: { fleetType: "combat" } });
+  w.runtime.reconcile();
+  assert.deepEqual(w.names("startSavedFitting")[0].slice(1, 5), ["Zara Vex", 4242, FC, 150.75]);
+
+  assert.equal(w.runtime.fitFromChat(FC, { fittingID: 4242 }).success, true);
+  const uncapped = plain(w.rows.get(`_playerBotFleetDoctrine_${FC}`).playerBotFleetDoctrine);
+  assert.equal(uncapped.fitSpend.combat, null, "re-setting the fit without a cap clears it");
 });
 
 test("a bot without the right ship fetches one, then follows without working if that fails", () => {

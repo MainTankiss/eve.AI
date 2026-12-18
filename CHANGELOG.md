@@ -3,6 +3,13 @@
 Newest first. The Docker add-on keeps the upstream version number (0.2.152);
 the Windows launcher package adds a fourth number for its own releases.
 
+## Unreleased: chat fleet advertise and fit commands (issue #66)
+
+- `/playerbots fleet advertise <types> [cap]` (alias `/bots`): one or more comma/plus-separated type words (mining, combat, hauling, escort; `logi`/`logistics` map to combat), an optional inline cap word, then start duty on the commander's own fleet — matching bots join by direct invite up to the cap. Unknown type words are rejected with a message naming the valid types and leave the saved doctrine untouched.
+- `/playerbots fleet fit <fittingID|fitting-link> [maxISK]`: refit the current fleet for its doctrine ship using a saved fitting id or evE fitting link, with an optional per-type ISK cap carried through to the planner.
+- Both commands reset `refitAttempts` and keep the fleet-duty recruitment timer running; help text lists both under the staff `COMMANDS_HELP_TEXT` fleet line.
+- Covered by new `tests/fleet-advertise.test.cjs` (cap truncation, unknown-type rejection, fit-link parsing, planner-refused refit) plus extended `tests/fleet-duty.test.cjs`.
+
 ## R18: Multicore Performance, Stall Elimination and Multi-Model AI Brain (Windows Native 0.2.152.22, Docker 0.2.152)
 
 **Core Objectives Achieved:**
