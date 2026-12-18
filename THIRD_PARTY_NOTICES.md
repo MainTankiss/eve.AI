@@ -19,6 +19,13 @@ retains fitting names and descriptions; 5,353 usable entries are included,
 with 11 unusable entries omitted. This fitting-data attribution is separate
 from the EveJS project credit.
 
+## Vendored dependency: picocolors
+
+The overlay ships `node_modules/picocolors` (version 1.1.1, MIT license) so the
+installed server can resolve `picocolors`, a declared dependency of the stock
+EveJS server that has no bundled install in this package. The full license text
+is retained at `integration/server/node_modules/picocolors/LICENSE`.
+
 ## EVE Online marks and data
 
 EVE Online names and related game data belong to their respective owners. This

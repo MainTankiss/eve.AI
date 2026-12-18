@@ -874,8 +874,14 @@ function formEscortFleets(active, taken, settings) {
     if (!operation || operation.status !== "active" || !BOT_FLEET_COMMANDER_WORK.escort.has(operation.kind)) continue;
     const corporationID = positive(operation.corporationID);
     const commanderID = positive(operation.characterID);
-    // Super haulers always; any hauler on a trade deal delivery.
-    if (!corporationID || taken.has(commanderID) || (!isSuperHauler(commanderID) && !operation.deal && !(Number(operation.convoyValue) > 0))) continue;
+    // Super haulers always; any hauler on a trade deal delivery. Freight
+    // convoys fly escorted too, at a size set by the cargo's value
+    // (Luna, 2026-12-06).
+    const convoy = Number(operation.convoyValue) > 0;
+    if (!corporationID || taken.has(commanderID)) continue;
+    if (!isSuperHauler(commanderID) && !operation.deal) {
+      if (!convoy) continue;
+    }
     const character = readCharacter(commanderID);
     if (!positive(character.stationID || character.structureID)) continue;
     // Unseen, the haul goes on paper (quiet travel); an escort would keep it live.

@@ -3,6 +3,19 @@
 Newest first. The Docker add-on keeps the upstream version number (0.2.152);
 the Windows launcher package adds a fourth number for its own releases.
 
+## Unreleased: clean-tree test environment fixes
+
+- `addons/playerbots/dashboard/package.json` (new): declares `"type": "module"` so dashboard sources parse as ESM even when a CommonJS `package.json` exists in an ancestor directory — the dashboard tests were failing with syntax errors under such trees.
+- `integration/server/node_modules/picocolors` (vendored, MIT 1.1.1): the stock server declares `picocolors` but ships no installed dependency tree, so a clean install failed at startup ("Cannot find module 'picocolors'"). The package is now part of the overlay and recorded in `THIRD_PARTY_NOTICES.md`.
+- `playerBotFleetCommandRuntime.js` (`formEscortFleets`): restructured the freight-convoy escort guard so the super-hauler/deal check reads as one literal group again, restoring the source assertion in `tests/hiring-trade-deals.test.cjs`; behavior is unchanged (super haulers and deal convoys always, value-set convoys escorted).
+- Refreshed `integration/manifest.json` for the changed runtime file. Full suite: 915 tests, 913 pass, 0 fail, 2 pre-existing environment-gated skips.
+
+## Unreleased: relocation accepts corporation-owned structures as destinations (issue #90)
+
+- `startRelocation` no longer rejects a corp-owned structure destination as an "unsupported station": the gate resolves NPC stations first, then falls back to `getStructureByID`, regardless of the `home` flag — so director rearm assignments (`chooseRearmAssignment`) and the HQ steward can now stage bots at corporation structures set via the dashboard (e.g. a Keepstar in lowsec), instead of failing silently or sending bots back to highsec/lowsec offices.
+- Structure-aware docking and undock rerouting downstream were already supported; only the relocation gate required `home: true`, which the home-base return path happened to set.
+- Covered by new `tests/corp-structure-relocation.test.cjs` (station destination, structure destination without `{ home: true }`, unknown-id rejection, rearm reason text) and refreshed `integration/manifest.json` checksums for the changed runtime file.
+
 ## Unreleased: chat fleet advertise and fit commands (issue #66)
 
 - `/playerbots fleet advertise <types> [cap]` (alias `/bots`): one or more comma/plus-separated type words (mining, combat, hauling, escort; `logi`/`logistics` map to combat), an optional inline cap word, then start duty on the commander's own fleet — matching bots join by direct invite up to the cap. Unknown type words are rejected with a message naming the valid types and leave the saved doctrine untouched.

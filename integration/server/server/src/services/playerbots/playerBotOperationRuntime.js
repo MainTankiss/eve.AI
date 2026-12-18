@@ -7394,10 +7394,10 @@ function startRelocation(botQuery, destinationStationID, options = {}) {
   if (refusal) return { success: false, message: refusal };
   const stationID = normalizePositiveInteger(destinationStationID);
   const home = options.home === true;
-  // Going home may end at the corporation's own structure.
+  // A relocation may end at an NPC station or a corporation-owned structure.
   const station = worldData.getStationByID(stationID) ||
-    (home && typeof worldData.getStructureByID === "function" ? worldData.getStructureByID(stationID) : null);
-  if (!station) return { success: false, message: "Relocation destination " + (stationID || "unknown") + " is not a supported station." };
+    (typeof worldData.getStructureByID === "function" ? worldData.getStructureByID(stationID) : null);
+  if (!station) return { success: false, message: "Relocation destination " + (stationID || "unknown") + " is not a supported station or structure." };
   const character = getCharacterRecord(bot.characterID) || {};
   const originSystemID = normalizePositiveInteger(character.solarSystemID);
   if (Number(character.solarSystemID) === Number(station.solarSystemID) &&
