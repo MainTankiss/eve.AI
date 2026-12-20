@@ -1,3 +1,7 @@
+import { stateLabel } from "./ui.js";
+import { translator } from "./i18n.js";
+const tr = translator("palette");
+
 // Search everything: pages, guide topics, corporations, pilots and
 // dashboard commands, from one box. Ctrl+K, "/" or the Search button.
 
@@ -36,41 +40,41 @@ function staticItems(ctx, query) {
   const groups = [];
   const p = prefs();
   const pages = [
-    ...ctx.nav.map((item) => ({ kind: "page", icon: item.icon, title: item.label, sub: `Go to ${item.label}`, href: `#${item.view}`, hint: `G ${item.key.toUpperCase()}` })),
-    { kind: "page", icon: "map-pin", title: "World · Systems", sub: "Where pilots are", href: "#world" },
-    { kind: "page", icon: "flag", title: "World · Territory", sub: "Fleets, wars, structures and sovereignty", href: "#world/territory" },
-    { kind: "page", icon: "target", title: "Killmails", sub: "Recent kills and losses", href: "#killmails" },
+    ...ctx.nav.map((item) => ({ kind: "page", icon: item.icon, title: item.label, sub: tr("Go to {0}", item.label), href: `#${item.view}`, hint: `G ${item.key.toUpperCase()}` })),
+    { kind: "page", icon: "map-pin", title: tr("World · Systems"), sub: tr("Where pilots are"), href: "#world" },
+    { kind: "page", icon: "flag", title: tr("World · Territory"), sub: tr("Fleets, wars, structures and sovereignty"), href: "#world/territory" },
+    { kind: "page", icon: "target", title: tr("Killmails"), sub: tr("Recent kills and losses"), href: "#killmails" },
   ];
   const commands = [
-    { kind: "command", icon: "refresh", title: "Refresh now", sub: "Reload this page's data", hint: "R", run: () => ctx.refreshNow() },
-    { kind: "command", icon: p.refreshPaused ? "play" : "pause", title: p.refreshPaused ? "Resume live updates" : "Pause live updates", sub: "Pages refresh on their own while live", hint: "L", run: () => ctx.toggleLive() },
-    { kind: "command", icon: "moon", title: "Black mode", sub: "The default look", run: () => ctx.setTheme("dark") },
-    { kind: "command", icon: "sun", title: "White mode", sub: "A light background", run: () => ctx.setTheme("light") },
-    { kind: "command", icon: "eye", title: "Match my system theme", sub: "Follow the operating system's light or dark setting", run: () => ctx.setTheme("system") },
-    { kind: "command", icon: "panel", title: "Show or hide the watch panel", sub: "Server numbers, pinned pilots and the latest operations, on wide screens", hint: "W", run: () => ctx.toggleWatch() },
-    { kind: "command", icon: "keyboard", title: "Keyboard shortcuts", sub: "Every key the dashboard knows", hint: "?", run: () => ctx.showShortcuts() },
-    { kind: "command", icon: "users", title: "Filter pilots by state", sub: "Open Activity and pick a state above the list", href: "#activity" },
-    { kind: "command", icon: "image", title: "Corporation logos", sub: "Give a corporation a picture logo (open a corporation)", href: "#corporations" },
+    { kind: "command", icon: "refresh", title: tr("Refresh now"), sub: tr("Reload this page's data"), hint: "R", run: () => ctx.refreshNow() },
+    { kind: "command", icon: p.refreshPaused ? "play" : "pause", title: p.refreshPaused ? tr("Resume live updates") : tr("Pause live updates"), sub: tr("Pages refresh on their own while live"), hint: "L", run: () => ctx.toggleLive() },
+    { kind: "command", icon: "moon", title: tr("Black mode"), sub: tr("The default look"), run: () => ctx.setTheme("dark") },
+    { kind: "command", icon: "sun", title: tr("White mode"), sub: tr("A light background"), run: () => ctx.setTheme("light") },
+    { kind: "command", icon: "eye", title: tr("Match my system theme"), sub: tr("Follow the operating system's light or dark setting"), run: () => ctx.setTheme("system") },
+    { kind: "command", icon: "panel", title: tr("Show or hide the watch panel"), sub: tr("Server numbers, pinned pilots and the latest operations, on wide screens"), hint: "W", run: () => ctx.toggleWatch() },
+    { kind: "command", icon: "keyboard", title: tr("Keyboard shortcuts"), sub: tr("Every key the dashboard knows"), hint: "?", run: () => ctx.showShortcuts() },
+    { kind: "command", icon: "users", title: tr("Filter pilots by state"), sub: tr("Open Activity and pick a state above the list"), href: "#activity" },
+    { kind: "command", icon: "image", title: tr("Corporation logos"), sub: tr("Give a corporation a picture logo (open a corporation)"), href: "#corporations" },
   ];
   if (!query) {
     if (p.recent.length) {
-      groups.push({ title: "Recent", items: p.recent.map((entry) => ({ kind: entry.kind, icon: entry.kind === "pilot" ? "user" : entry.kind === "corporation" ? "corporations" : "chevron-right", title: entry.label, sub: entry.kind === "pilot" ? "Pilot" : entry.kind === "corporation" ? "Corporation" : "Page", href: entry.href, pilotID: entry.kind === "pilot" ? Number(entry.href.split("/").pop()) : 0 })) });
+      groups.push({ title: tr("Recent"), items: p.recent.map((entry) => ({ kind: entry.kind, icon: entry.kind === "pilot" ? "user" : entry.kind === "corporation" ? "corporations" : "chevron-right", title: entry.label, sub: entry.kind === "pilot" ? tr("Pilot") : entry.kind === "corporation" ? tr("Corporation") : tr("Page"), href: entry.href, pilotID: entry.kind === "pilot" ? Number(entry.href.split("/").pop()) : 0 })) });
     }
-    groups.push({ title: "Pages", items: pages.slice(0, 7) });
-    groups.push({ title: "Commands", items: commands.slice(0, 2).concat(commands.slice(5, 6)) });
+    groups.push({ title: tr("Pages"), items: pages.slice(0, 7) });
+    groups.push({ title: tr("Commands"), items: commands.slice(0, 2).concat(commands.slice(5, 6)) });
     return groups;
   }
   const pageHits = pages.filter((item) => matches(`${item.title} ${item.sub}`, query));
   const commandHits = commands.filter((item) => matches(`${item.title} ${item.sub}`, query));
   const corps = (ctx.store.summary?.corporations || []).filter((c) => c.botCount > 0 && matches(`${c.corporationName} ${c.ticker} ${c.allianceName || ""} ${c.corporationID}`, query)).slice(0, 6)
-    .map((c) => ({ kind: "corporation", logo: corpLogo(c.corporationID, 34) || "", icon: "corporations", title: `${c.corporationName} [${c.ticker}]`, sub: `${num(c.botCount)} pilots${c.allianceName ? ` · ${c.allianceName}` : ""}`, href: `#corporations/${c.corporationID}` }));
+    .map((c) => ({ kind: "corporation", logo: corpLogo(c.corporationID, 34) || "", icon: "corporations", title: `${c.corporationName} [${c.ticker}]`, sub: tr("{0} pilots{1}", num(c.botCount), c.allianceName ? ` · ${c.allianceName}` : ""), href: `#corporations/${c.corporationID}` }));
   const topics = TOPICS.filter((topic) => matches(`${topic.title} ${topic.summary} ${topic.keywords || ""}`, query)).slice(0, 5)
     .map((topic) => ({ kind: "topic", icon: "guide", title: topic.title, sub: topic.summary, href: `#guide/${topic.id}` }));
-  if (pageHits.length) groups.push({ title: "Pages", items: pageHits });
-  if (corps.length) groups.push({ title: "Corporations", items: corps });
-  groups.push({ title: "Pilots", items: state.pilots || [], loading: state.pilotsFor !== query });
-  if (topics.length) groups.push({ title: "Guide", items: topics });
-  if (commandHits.length) groups.push({ title: "Commands", items: commandHits });
+  if (pageHits.length) groups.push({ title: tr("Pages"), items: pageHits });
+  if (corps.length) groups.push({ title: tr("Corporations"), items: corps });
+  groups.push({ title: tr("Pilots"), items: state.pilots || [], loading: state.pilotsFor !== query });
+  if (topics.length) groups.push({ title: tr("Guide"), items: topics });
+  if (commandHits.length) groups.push({ title: tr("Commands"), items: commandHits });
   return groups;
 }
 
@@ -85,9 +89,9 @@ function draw() {
     const visual = item.pilotID ? portrait(item.pilotID, 64) : item.logo || icon(item.icon || "chevron-right", { size: 18 });
     return `<button class="palette-item${index === state.active ? " active" : ""}" type="button" data-index="${index}" role="option" aria-selected="${index === state.active}">
       <span class="pi-icon">${visual}</span><span class="pi-text"><strong>${esc(item.title)}</strong>${item.sub ? `<small>${esc(item.sub)}</small>` : ""}</span>${item.hint ? `<kbd>${esc(item.hint)}</kbd>` : ""}</button>`;
-  }).join("")}${group.loading && !group.items.length ? `<div class="palette-empty">Searching pilots…</div>` : ""}`).join("");
+  }).join("")}${group.loading && !group.items.length ? `<div class="palette-empty">${tr("Searching pilots…")}</div>` : ""}`).join("");
   const results = $("palette-results");
-  results.innerHTML = html || `<div class="palette-empty">Nothing matches “${esc(state.query)}”.</div>`;
+  results.innerHTML = html || `<div class="palette-empty">${tr("Nothing matches “{0}”.", esc(state.query))}</div>`;
   results.querySelector(".palette-item.active")?.scrollIntoView({ block: "nearest" });
 }
 
@@ -98,7 +102,7 @@ async function searchPilots(query) {
     if (!state || state.query !== query) return;
     state.pilots = (data.rows || []).map((row) => ({
       kind: "pilot", pilotID: row.characterID, title: row.characterName,
-      sub: `${row.stateLabel || row.state}${row.corporationTicker ? ` · [${row.corporationTicker}]` : ""} · ${row.where || ""}`,
+      sub: `${stateLabel(row.state, row.stateLabel)}${row.corporationTicker ? ` · [${row.corporationTicker}]` : ""} · ${row.where || ""}`,
       href: `#pilot/${row.characterID}`,
     }));
   } catch {
@@ -126,10 +130,10 @@ export function openPalette(ctx) {
   if (state) return;
   state = { ctx, query: "", active: 0, flat: [], pilots: [], pilotsFor: "", timer: null, returnFocus: document.activeElement };
   $("palette-root").innerHTML = `<div class="palette-backdrop" data-palette-close></div>
-    <div class="palette" role="dialog" aria-modal="true" aria-label="Search">
-      <div class="palette-input">${icon("search", { size: 20 })}<input id="palette-input" type="text" placeholder="Search pilots, corporations, pages and commands" autocomplete="off" spellcheck="false" aria-controls="palette-results"><kbd>Esc</kbd></div>
+    <div class="palette" role="dialog" aria-modal="true" aria-label="${tr("Search")}">
+      <div class="palette-input">${icon("search", { size: 20 })}<input id="palette-input" type="text" placeholder="${tr("Search pilots, corporations, pages and commands")}" autocomplete="off" spellcheck="false" aria-controls="palette-results"><kbd>Esc</kbd></div>
       <div class="palette-results" id="palette-results" role="listbox"></div>
-      <div class="palette-foot"><span><kbd>↑</kbd> <kbd>↓</kbd> to move</span><span><kbd>Enter</kbd> to open</span><span><kbd>Esc</kbd> to close</span></div>
+      <div class="palette-foot"><span><kbd>↑</kbd> <kbd>↓</kbd> ${tr("to move")}</span><span><kbd>Enter</kbd> ${tr("to open")}</span><span><kbd>Esc</kbd> ${tr("to close")}</span></div>
     </div>`;
   const input = $("palette-input");
   input.focus();

@@ -1,3 +1,6 @@
+import { translator, englishOnly } from "./i18n.js";
+const tr = translator("view-industry");
+
 // Industry: one corporation's production at a glance, and its build queue.
 // Pick a corporation; see its stock targets against physical stock at the
 // industrial office, what it still needs mined, gathered or bought, and
@@ -19,10 +22,10 @@ import { $, esc, icon, num, emptyState, devBlock, devToggle, toast, confirmDialo
 import { prefs, setPref } from "./prefs.js";
 import { closeDrawer } from "./drawer.js";
 
-const STATUS = { queued: "waiting for a builder", claimed: "being prepared", running: "in the factory", done: "done", bought: "bought instead", building: "building", waiting: "waiting on purchases" };
+const STATUS = { queued: tr("waiting for a builder"), claimed: tr("being prepared"), running: tr("in the factory"), done: tr("done"), bought: tr("bought instead"), building: tr("building"), waiting: tr("waiting on purchases") };
 
 // Names for categories the server labels only by number.
-const CATEGORY_NAMES = { 2: "Containers", 3: "Stations", 5: "Accessories", 9: "Blueprints", 25: "Asteroids", 30: "Apparel", 34: "Ancient relics", 66: "Structure modules" };
+const CATEGORY_NAMES = { 2: tr("Containers"), 3: tr("Stations"), 5: tr("Accessories"), 9: tr("Blueprints"), 25: tr("Asteroids"), 30: tr("Apparel"), 34: tr("Ancient relics"), 66: tr("Structure modules") };
 
 let selected = 0;
 let ctxRef = null;
@@ -109,7 +112,7 @@ function fitGroups() {
       if (!hulls.has(fit.hullName)) hulls.set(fit.hullName, { typeID: fit.hullName, name: fit.hullName, fits: [] });
       hulls.get(fit.hullName).fits.push({ key: fit.key, name: `${fit.name} (${fit.role})` });
     }
-    groups.push({ name: "This corporation's ladders", hulls: [...hulls.values()] });
+    groups.push({ name: tr("This corporation's ladders"), hulls: [...hulls.values()] });
   }
   return [...groups, ...((catalog && catalog.fits) || [])];
 }
@@ -118,9 +121,9 @@ function fitPickerHtml() {
   const group = groups.find((entry) => entry.name === fitPick.group) || null;
   const hull = group ? group.hulls.find((entry) => String(entry.typeID) === String(fitPick.hull)) || null : null;
   const option = (value, label, current) => `<option value="${esc(value)}"${String(value) === String(current) ? " selected" : ""}>${esc(label)}</option>`;
-  return `<select class="field" data-fit="group" aria-label="Ship class"><option value="">Ship class…</option>${groups.map((entry) => option(entry.name, entry.name, fitPick.group)).join("")}</select>
-    <select class="field" data-fit="hull" aria-label="Ship"${group ? "" : " disabled"}><option value="0">Ship…</option>${group ? group.hulls.map((entry) => option(entry.typeID, entry.name, fitPick.hull)).join("") : ""}</select>
-    <select class="field" data-fit="key" aria-label="Fit"${hull ? "" : " disabled"}><option value="">Fit…</option>${hull ? hull.fits.map((entry) => option(entry.key, entry.name, fitPick.key)).join("") : ""}</select>`;
+  return `<select class="field" data-fit="group" aria-label="${tr("Ship class")}"><option value="">${tr("Ship class…")}</option>${groups.map((entry) => option(entry.name, entry.name, fitPick.group)).join("")}</select>
+    <select class="field" data-fit="hull" aria-label="${tr("Ship")}"${group ? "" : " disabled"}><option value="0">${tr("Ship…")}</option>${group ? group.hulls.map((entry) => option(entry.typeID, entry.name, fitPick.hull)).join("") : ""}</select>
+    <select class="field" data-fit="key" aria-label="${tr("Fit")}"${hull ? "" : " disabled"}><option value="">${tr("Fit…")}</option>${hull ? hull.fits.map((entry) => option(entry.key, entry.name, fitPick.key)).join("") : ""}</select>`;
 }
 
 function pickerHtml() {
@@ -128,9 +131,9 @@ function pickerHtml() {
   const category = categories.find((entry) => entry.id === pick.category) || null;
   const group = category ? category.groups.find((entry) => entry.id === pick.group) || null : null;
   const option = (value, label, current) => `<option value="${value}"${value === current ? " selected" : ""}>${esc(label)}</option>`;
-  return `<select class="field" data-pick="category" aria-label="Category"><option value="0">Category…</option>${categories.map((entry) => option(entry.id, entry.name, pick.category)).join("")}</select>
-    <select class="field" data-pick="group" aria-label="Group"${category ? "" : " disabled"}><option value="0">Group…</option>${category ? category.groups.map((entry) => option(entry.id, entry.name, pick.group)).join("") : ""}</select>
-    <select class="field" data-pick="item" aria-label="Item"${group ? "" : " disabled"}><option value="0">Item…</option>${group ? group.items.map((entry) => option(entry.typeID, entry.name, pick.typeID)).join("") : ""}</select>`;
+  return `<select class="field" data-pick="category" aria-label="${tr("Category")}"><option value="0">${tr("Category…")}</option>${categories.map((entry) => option(entry.id, entry.name, pick.category)).join("")}</select>
+    <select class="field" data-pick="group" aria-label="${tr("Group")}"${category ? "" : " disabled"}><option value="0">${tr("Group…")}</option>${category ? category.groups.map((entry) => option(entry.id, entry.name, pick.group)).join("") : ""}</select>
+    <select class="field" data-pick="item" aria-label="${tr("Item")}"${group ? "" : " disabled"}><option value="0">${tr("Item…")}</option>${group ? group.items.map((entry) => option(entry.typeID, entry.name, pick.typeID)).join("") : ""}</select>`;
 }
 
 function corporations(store) {
@@ -202,16 +205,16 @@ export function initials(name) {
 // unstarted target is labelled queued/planned; with a truncated list the
 // absence of a running job here proves nothing, so no "not started" claim.
 export function targetStatusFor({ available, targetUnits, runningJobs, queuedJobs, plannedJobs, jobs, jobsComplete, queueEntry } = {}) {
-  if (available !== null && targetUnits !== null && available >= targetUnits) return { key: "atTarget", label: "At target", tone: "good" };
-  if ((intOrNull(runningJobs) ?? 0) > 0) return { key: "production", label: "In production", tone: "accent" };
+  if (available !== null && targetUnits !== null && available >= targetUnits) return { key: "atTarget", label: tr("At target"), tone: "good" };
+  if ((intOrNull(runningJobs) ?? 0) > 0) return { key: "production", label: tr("In production"), tone: "accent" };
   const queued = intOrNull(queuedJobs) ?? 0;
   const planned = intOrNull(plannedJobs) ?? intOrNull(jobs) ?? 0;
   const complete = jobsComplete !== false;
-  if (complete && queued > 0) return { key: "queued", label: "Queued — not started", tone: "violet" };
-  if (queueEntry && queueEntry.status !== "done") return { key: "queued", label: "In build queue", tone: "violet" };
-  if (complete && planned > 0) return { key: "planned", label: "Planned", tone: "violet" };
-  if (available !== null && targetUnits !== null) return { key: "below", label: "Below target", tone: "warn" };
-  return { key: "unknown", label: "Stock unknown", tone: "muted" };
+  if (complete && queued > 0) return { key: "queued", label: tr("Queued — not started"), tone: "violet" };
+  if (queueEntry && queueEntry.status !== "done") return { key: "queued", label: tr("In build queue"), tone: "violet" };
+  if (complete && planned > 0) return { key: "planned", label: tr("Planned"), tone: "violet" };
+  if (available !== null && targetUnits !== null) return { key: "below", label: tr("Below target"), tone: "warn" };
+  return { key: "unknown", label: tr("Stock unknown"), tone: "muted" };
 }
 
 export function queueStatusFor(status) {
@@ -220,7 +223,7 @@ export function queueStatusFor(status) {
     : ["running", "building", "claimed"].includes(key) ? "accent"
     : ["queued", "waiting"].includes(key) ? "warn"
     : key === "bought" ? "violet" : "muted";
-  return { label: STATUS[key] || key || "Unknown", tone };
+  return { label: STATUS[key] || key || tr("Unknown"), tone };
 }
 
 // Matching industry.jobs to a tile is by the product the job makes
@@ -350,13 +353,13 @@ export function truncationNote(label, shown, total) {
   const shownCount = intOrNull(shown) ?? 0;
   const totalCount = intOrNull(total);
   if (totalCount === null || shownCount >= totalCount) return "";
-  return `${label}: showing ${num(shownCount)} of ${num(totalCount)}`;
+  return tr("{0}: showing {1} of {2}", label, num(shownCount), num(totalCount));
 }
 
 function itemName(row, typeID) {
   const name = String((row && row.name) || "").trim();
   if (name) return name;
-  return typeID > 0 ? `Type ${typeID}` : "Unknown item";
+  return typeID > 0 ? tr("Type {0}", typeID) : tr("Unknown item");
 }
 
 // One view model per tile, from the real industry payload only. The second
@@ -439,7 +442,7 @@ export function industryViewModels(industry, categories = null) {
     const counts = jobCountsFor(jobs, { typeID, targetTypeID: typeID, reason: "queue" });
     const entryID = intOrNull(entry.id);
     return {
-      kind: "queue", kindLabel: "Build queue", ...categoryOf(typeID),
+      kind: "queue", kindLabel: tr("Build queue"), ...categoryOf(typeID),
       ...jobFields(counts, counts.total), ...duplicateFields(typeID),
       key: uniqueKey(entryID !== null && entryID > 0 ? `queue:${entryID}` : `queue:index:${index}`, queueKeyCounts),
       entryID, index,
@@ -487,7 +490,7 @@ export function industryViewModels(industry, categories = null) {
     const baseKey = typeID > 0 ? `target:${typeID}` : `target-name:${row.name || ""}`;
     const key = uniqueKey(`${baseKey}:${reason || "no-reason"}:${queueID !== null && queueID > 0 ? `queue:${queueID}` : "no-queue"}`, targetKeyCounts);
     return {
-      kind: "target", kindLabel: "Stock target", ...categoryOf(typeID),
+      kind: "target", kindLabel: tr("Stock target"), ...categoryOf(typeID),
       key, typeID, name: itemName(row, typeID), reason, queueID: queueID !== null && queueID > 0 ? queueID : null,
       ...jobFields(counts, plannedJobs), ...duplicateFields(typeID),
       available, targetUnits,
@@ -503,14 +506,14 @@ export function industryViewModels(industry, categories = null) {
     const shortfall = shortfallOf(row);
     const counts = jobCountsFor(jobs, { typeID, targetTypeID: null, reason: null });
     return {
-      kind, kindLabel: kind === "raw" ? "Raw material" : "Bought instead", ...categoryOf(typeID),
+      kind, kindLabel: kind === "raw" ? tr("Raw material") : tr("Bought instead"), ...categoryOf(typeID),
       key: uniqueKey(`${kind}:${typeID > 0 ? typeID : (row.name || "")}`, shortfallKeyCounts),
       typeID, name: itemName(row, typeID), reason: "",
       ...jobFields(counts, counts.total), ...duplicateFields(typeID),
       available: null, targetUnits: null, shortfall, ratio: null,
       queueEntry: null, queueEntryAny: null,
       statusKey: shortfall === null ? "unknown" : shortfall > 0 ? "needed" : "covered",
-      statusLabel: shortfall === null ? "Unknown" : shortfall > 0 ? (kind === "raw" ? "Needed" : "To buy") : "No shortfall",
+      statusLabel: shortfall === null ? tr("Unknown") : shortfall > 0 ? (kind === "raw" ? tr("Needed") : tr("To buy")) : tr("No shortfall"),
       tone: shortfall === null ? "muted" : shortfall > 0 ? "warn" : "good", row,
     };
   });
@@ -570,17 +573,17 @@ const filterForTab = (tab) => (tab === "targets" ? targetFilterApplies : tab ===
 // third entry explains a chip whose shorter label needs it.
 export function filterList(tab) {
   if (tab === "targets") return [
-    ["all", "All"], ["running", "Running", "A factory job for this item is actually running — planned jobs do not count"],
-    ["blocked", "Blocked", "Linked build-queue entry is waiting on purchases"],
-    ["below", "Below target"],
-    ["atTarget", "At target"], ["unknown", "Stock unknown"], ["queued", "In build queue"],
+    ["all", tr("All")], ["running", tr("Running"), tr("A factory job for this item is actually running — planned jobs do not count")],
+    ["blocked", tr("Blocked"), tr("Linked build-queue entry is waiting on purchases")],
+    ["below", tr("Below target")],
+    ["atTarget", tr("At target")], ["unknown", tr("Stock unknown")], ["queued", tr("In build queue")],
   ];
-  if (tab === "raw") return [["all", "All"], ["raw", "Raw materials"], ["buy", "Bought instead"]];
+  if (tab === "raw") return [["all", tr("All")], ["raw", tr("Raw materials")], ["buy", tr("Bought instead")]];
   return [
-    ["all", "All"], ["running", "Running", "A factory job for this item is actually running"],
-    ["building", "Building", "Build-queue state building or being prepared — not proof a factory job is running"],
-    ["blocked", "Blocked", "Waiting on purchases"], ["queued", "Queued"],
-    ["done", "Done"], ["bought", "Bought instead"],
+    ["all", tr("All")], ["running", tr("Running"), tr("A factory job for this item is actually running")],
+    ["building", tr("Building"), tr("Build-queue state building or being prepared — not proof a factory job is running")],
+    ["blocked", tr("Blocked"), tr("Waiting on purchases")], ["queued", tr("Queued")],
+    ["done", tr("Done")], ["bought", tr("Bought instead")],
   ];
 }
 
@@ -607,7 +610,7 @@ function stockBar(label, part, total) {
 }
 
 function tileHead(vm) {
-  const sub = [vm.kindLabel, vm.reason, vm.queueID !== null && vm.queueID !== undefined ? `queue #${vm.queueID}` : ""].filter(Boolean).join(" · ");
+  const sub = [vm.kindLabel, vm.reason, vm.queueID !== null && vm.queueID !== undefined ? tr("queue #{0}", vm.queueID) : ""].filter(Boolean).join(" · ");
   return `<span class="industry-tile-head">${itemIconHtml(vm.typeID, vm.name)}<span class="industry-tile-title"><strong title="${esc(vm.name)}">${esc(vm.name)}</strong><small title="${esc(sub)}">${esc(sub)}</small></span></span>`;
 }
 
@@ -626,27 +629,27 @@ function isSelected(vm) {
 function targetTile(vm) {
   let numbers;
   if (vm.available !== null && vm.targetUnits !== null) {
-    const right = vm.shortfall > 0 ? `Short ${num(vm.shortfall)}` : (vm.available > vm.targetUnits ? `${num(vm.available - vm.targetUnits)} over` : "At target");
-    numbers = `<span class="industry-nums"><span><b>${num(vm.available)}</b> / ${num(vm.targetUnits)}</span><small>${esc(right)}</small></span>${stockBar(`${vm.name}: available of target`, vm.available, vm.targetUnits)}`;
+    const right = vm.shortfall > 0 ? tr("Short {0}", num(vm.shortfall)) : (vm.available > vm.targetUnits ? tr("{0} over", num(vm.available - vm.targetUnits)) : tr("At target"));
+    numbers = `<span class="industry-nums"><span><b>${num(vm.available)}</b> / ${num(vm.targetUnits)}</span><small>${esc(right)}</small></span>${stockBar(tr("{0}: available of target", vm.name), vm.available, vm.targetUnits)}`;
   } else if (vm.available !== null) {
-    numbers = `<span class="industry-nums"><span><b>${num(vm.available)}</b> / —</span><small>Target unknown</small></span>${stockBar(vm.name, null, null)}`;
+    numbers = `<span class="industry-nums"><span><b>${num(vm.available)}</b> / —</span><small>${tr("Target unknown")}</small></span>${stockBar(vm.name, null, null)}`;
   } else if (vm.targetUnits !== null) {
-    numbers = `<span class="industry-nums"><span><b>—</b> / ${num(vm.targetUnits)}</span><small>Stock unknown</small></span>${stockBar(vm.name, null, null)}`;
+    numbers = `<span class="industry-nums"><span><b>—</b> / ${num(vm.targetUnits)}</span><small>${tr("Stock unknown")}</small></span>${stockBar(vm.name, null, null)}`;
   } else {
-    numbers = `<span class="industry-nums"><span><b>—</b> / —</span><small>Unknown</small></span>${stockBar(vm.name, null, null)}`;
+    numbers = `<span class="industry-nums"><span><b>—</b> / —</span><small>${tr("Unknown")}</small></span>${stockBar(vm.name, null, null)}`;
   }
-  const right = vm.runningJobs > 0 ? `${num(vm.runningJobs)} running` : (vm.plannedJobs > 0 ? `${num(vm.plannedJobs)} planned` : (vm.queueEntry ? "In build queue" : ""));
+  const right = vm.runningJobs > 0 ? tr("{0} running", num(vm.runningJobs)) : (vm.plannedJobs > 0 ? tr("{0} planned", num(vm.plannedJobs)) : (vm.queueEntry ? tr("In build queue") : ""));
   const left = vm.typeID > 0 ? `TypeID ${num(vm.typeID)}` : "";
-  return `<button type="button" class="industry-tile industry-tone-${vm.tone}${isSelected(vm) ? " is-selected" : ""}" data-industry-tile data-kind="${vm.kind}" data-key="${esc(vm.key)}" aria-label="${esc(vm.name)} details">
+  return `<button type="button" class="industry-tile industry-tone-${vm.tone}${isSelected(vm) ? " is-selected" : ""}" data-industry-tile data-kind="${vm.kind}" data-key="${esc(vm.key)}" aria-label="${tr("{0} details", esc(vm.name))}">
     ${tileHead(vm)}${stateLine(vm)}${numbers}${tileFoot(left, right)}
   </button>`;
 }
 
 function shortfallTile(vm) {
-  const numbers = `<span class="industry-nums"><span><b>${vm.shortfall === null ? "—" : num(vm.shortfall)}</b></span><small>Shortfall</small></span>`;
+  const numbers = `<span class="industry-nums"><span><b>${vm.shortfall === null ? "—" : num(vm.shortfall)}</b></span><small>${tr("Shortfall")}</small></span>`;
   const left = vm.typeID > 0 ? `TypeID ${num(vm.typeID)}` : "";
-  const right = vm.kind === "raw" ? "Deliver to HQ" : "Buy with corp funds";
-  return `<button type="button" class="industry-tile industry-tone-${vm.tone}${isSelected(vm) ? " is-selected" : ""}" data-industry-tile data-kind="${vm.kind}" data-key="${esc(vm.key)}" aria-label="${esc(vm.name)} details">
+  const right = vm.kind === "raw" ? tr("Deliver to HQ") : tr("Buy with corp funds");
+  return `<button type="button" class="industry-tile industry-tone-${vm.tone}${isSelected(vm) ? " is-selected" : ""}" data-industry-tile data-kind="${vm.kind}" data-key="${esc(vm.key)}" aria-label="${tr("{0} details", esc(vm.name))}">
     ${tileHead(vm)}${stateLine(vm)}${numbers}${tileFoot(left, right)}
   </button>`;
 }
@@ -660,26 +663,26 @@ function queueActionsHtml(vm) {
   const id = esc(vm.entryID ?? entry.id ?? "");
   const corp = esc(selected);
   return `<span class="industry-queue-actions">
-    <button class="btn ghost small" type="button" data-queue="up" data-id="${id}" data-corp="${corp}"${vm.index === 0 ? " disabled" : ""} title="Earlier" aria-label="Move ${esc(vm.name)} earlier">↑</button>
-    <button class="btn ghost small" type="button" data-queue="down" data-id="${id}" data-corp="${corp}"${vm.index >= queueLength - 1 ? " disabled" : ""} title="Later" aria-label="Move ${esc(vm.name)} later">↓</button>
-    <button class="btn ghost small" type="button" data-queue="remove" data-id="${id}" data-corp="${corp}" title="Remove" aria-label="Remove ${esc(vm.name)} from the queue">${icon("trash")}<span>Remove</span></button>
+    <button class="btn ghost small" type="button" data-queue="up" data-id="${id}" data-corp="${corp}"${vm.index === 0 ? " disabled" : ""} title="${tr("Earlier")}" aria-label="${tr("Move {0} earlier", esc(vm.name))}">↑</button>
+    <button class="btn ghost small" type="button" data-queue="down" data-id="${id}" data-corp="${corp}"${vm.index >= queueLength - 1 ? " disabled" : ""} title="${tr("Later")}" aria-label="${tr("Move {0} later", esc(vm.name))}">↓</button>
+    <button class="btn ghost small" type="button" data-queue="remove" data-id="${id}" data-corp="${corp}" title="${tr("Remove")}" aria-label="${tr("Remove {0} from the queue", esc(vm.name))}">${icon("trash")}<span>${tr("Remove")}</span></button>
   </span>`;
 }
 
 function queueTile(vm) {
   let numbers;
   if (vm.quantity !== null && vm.built !== null) {
-    const right = vm.built >= vm.quantity ? "Done" : `Left ${num(vm.quantity - vm.built)}`;
-    numbers = `<span class="industry-nums"><span><b>${num(vm.built)}</b> / ${num(vm.quantity)}</span><small>${esc(right)}</small></span>${stockBar(`${vm.name}: built of requested`, vm.built, vm.quantity)}`;
+    const right = vm.built >= vm.quantity ? tr("Done") : tr("Left {0}", num(vm.quantity - vm.built));
+    numbers = `<span class="industry-nums"><span><b>${num(vm.built)}</b> / ${num(vm.quantity)}</span><small>${esc(right)}</small></span>${stockBar(tr("{0}: built of requested", vm.name), vm.built, vm.quantity)}`;
   } else if (vm.quantity !== null) {
-    numbers = `<span class="industry-nums"><span><b>—</b> / ${num(vm.quantity)}</span><small>Built unknown</small></span>${stockBar(vm.name, null, null)}`;
+    numbers = `<span class="industry-nums"><span><b>—</b> / ${num(vm.quantity)}</span><small>${tr("Built unknown")}</small></span>${stockBar(vm.name, null, null)}`;
   } else {
-    numbers = `<span class="industry-nums"><span><b>${vm.built === null ? "—" : num(vm.built)}</b> / —</span><small>Requested unknown</small></span>${stockBar(vm.name, null, null)}`;
+    numbers = `<span class="industry-nums"><span><b>${vm.built === null ? "—" : num(vm.built)}</b> / —</span><small>${tr("Requested unknown")}</small></span>${stockBar(vm.name, null, null)}`;
   }
-  const left = `#${num(vm.index + 1)}${vm.runningJobs > 0 ? ` · ${num(vm.runningJobs)} running` : ""}${vm.baseline > 0 ? ` +${num(vm.baseline)} held` : ""}`;
-  const leftTitle = `#${num(vm.index + 1)} · Build queue${vm.runningJobs > 0 ? ` · ${num(vm.runningJobs)} factory job${vm.runningJobs === 1 ? "" : "s"} running` : ""}${vm.baseline > 0 ? ` · +${num(vm.baseline)} held before` : ""}${vm.fit ? ` · ${vm.fit}` : ""}${vm.setBy === "brain" ? " · the brain" : ""}`;
+  const left = `#${num(vm.index + 1)}${vm.runningJobs > 0 ? (" " + tr("· {0} running", num(vm.runningJobs))) : ""}${vm.baseline > 0 ? (" " + tr("+{0} held", num(vm.baseline))) : ""}`;
+  const leftTitle = tr("#{0} · Build queue{1}{2}{3}{4}", num(vm.index + 1), vm.runningJobs > 0 ? (" " + tr("· {0} factory job{1} running", num(vm.runningJobs), englishOnly(vm.runningJobs === 1 ? "" : "s"))) : "", vm.baseline > 0 ? (" " + tr("· +{0} held before", num(vm.baseline))) : "", vm.fit ? ` · ${vm.fit}` : "", vm.setBy === "brain" ? (" " + tr("· the brain")) : "");
   return `<article class="industry-tile industry-tone-${vm.tone}${isSelected(vm) ? " is-selected" : ""}">
-    <button type="button" class="industry-tile-main" data-industry-tile data-kind="queue" data-key="${esc(vm.key)}" aria-label="${esc(vm.name)} details">
+    <button type="button" class="industry-tile-main" data-industry-tile data-kind="queue" data-key="${esc(vm.key)}" aria-label="${tr("{0} details", esc(vm.name))}">
       ${tileHead(vm)}${stateLine(vm)}${numbers}
     </button>
     <span class="industry-tile-bottom"><span class="industry-tile-foot-text" title="${esc(leftTitle)}">${esc(left)}</span>${queueActionsHtml(vm)}</span>
@@ -706,25 +709,25 @@ function jobsForVm(vm) {
 }
 
 function runningJobsText(vm) {
-  if (vm.runningJobs > 0) return `${num(vm.runningJobs)} running`;
-  if (vm.jobsComplete) return "None running in the jobs sent here";
-  return "Unknown — the jobs list sent here is truncated";
+  if (vm.runningJobs > 0) return tr("{0} running", num(vm.runningJobs));
+  if (vm.jobsComplete) return tr("None running in the jobs sent here");
+  return tr("Unknown — the jobs list sent here is truncated");
 }
 
 function queuedJobsText(vm) {
-  return vm.jobsComplete ? `${num(vm.queuedJobs)} queued` : `${num(vm.queuedJobs)} queued in the jobs sent here`;
+  return vm.jobsComplete ? tr("{0} queued", num(vm.queuedJobs)) : tr("{0} queued in the jobs sent here", num(vm.queuedJobs));
 }
 
 function plannedJobsText(vm) {
   return vm.kind === "target"
-    ? `${num(vm.plannedJobs)} planned (whole plan graph for this target)`
-    : `${num(vm.plannedJobs)} planned for this item in the jobs sent here`;
+    ? tr("{0} planned (whole plan graph for this target)", num(vm.plannedJobs))
+    : tr("{0} planned for this item in the jobs sent here", num(vm.plannedJobs));
 }
 
 function jobsUnknownNoteHtml(vm) {
   if (vm.jobsComplete) return "";
-  const sent = vm.jobsSent === null ? "the jobs sent here" : `${num(vm.jobsSent)} of ${num(vm.jobsTotal)} jobs sent here`;
-  return `<p class="muted small mt-10">Running is counted only from matching jobs with status running in ${esc(sent)}. That list is cut short, so no running job there is unknown here, not proof that none is running.</p>`;
+  const sent = vm.jobsSent === null ? tr("the jobs sent here") : tr("{0} of {1} jobs sent here", num(vm.jobsSent), num(vm.jobsTotal));
+  return `<p class="muted small mt-10">${tr("Running is counted only from matching jobs with status running in {0}. That list is cut short, so no running job there is unknown here, not proof that none is running.", esc(sent))}</p>`;
 }
 
 function duplicateNoteHtml(vm) {
@@ -732,23 +735,23 @@ function duplicateNoteHtml(vm) {
   const dupTarget = vm.sameTypeTargetCount > 1;
   if (!dupQueue && !dupTarget) return "";
   const identity = vm.kind === "queue"
-    ? `queue entry #${vm.entryID === null || vm.entryID === undefined ? "—" : num(vm.entryID)} at position #${num(vm.index + 1)}`
-    : `${vm.reason || "no plan reason"}${vm.queueID ? `, queue entry #${num(vm.queueID)}` : ""}`;
-  const what = dupQueue && dupTarget ? "targets and queue entries" : dupQueue ? "queue entries" : "targets";
-  return `<p class="muted small mt-10">More than one of the ${esc(what)} for this type is in this payload; this drawer is ${esc(identity)}. Factory jobs carry item, target and reason but no queue-entry ID, so the jobs below are matched by item/target/reason.</p>`;
+    ? tr("queue entry #{0} at position #{1}", vm.entryID === null || vm.entryID === undefined ? "—" : num(vm.entryID), num(vm.index + 1))
+    : `${vm.reason || tr("no plan reason")}${vm.queueID ? tr(", queue entry #{0}", num(vm.queueID)) : ""}`;
+  const what = dupQueue && dupTarget ? tr("targets and queue entries") : dupQueue ? tr("queue entries") : tr("targets");
+  return `<p class="muted small mt-10">${tr("More than one of the {0} for this type is in this payload; this drawer is {1}. Factory jobs carry item, target and reason but no queue-entry ID, so the jobs below are matched by item/target/reason.", esc(what), esc(identity))}</p>`;
 }
 
 function jobRowsHtml(jobs) {
   const sent = currentIndustry && Array.isArray(currentIndustry.jobs) ? currentIndustry.jobs.length : jobs.length;
-  const note = truncationNote("Jobs list", sent, currentIndustry ? totalFor(currentIndustry, "jobs", sent) : null);
-  const noteHtml = note ? `<p class="muted small mt-10">${esc(note)}; jobs beyond the ones sent here are not listed.</p>` : "";
-  if (!jobs.length) return `<p class="muted">No factory jobs for this item in the jobs sent here.${noteHtml}</p>`;
-  return jobs.map((job) => `<div class="industry-row">${itemIconHtml(job.typeID ?? job.productTypeID, job.name || "", { small: true })}<strong>${esc(job.name || "")}</strong><span>${esc(job.activity || "")}</span><span>${num(job.runs)} runs · ${num(job.units)} units</span><span>${esc(STATUS[job.status] || job.status || "")}</span>${job.targetName ? `<span class="muted">for ${esc(job.targetName)}${job.reason ? ` (${esc(job.reason)})` : ""}</span>` : ""}</div>`).join("") + noteHtml;
+  const note = truncationNote(tr("Jobs list"), sent, currentIndustry ? totalFor(currentIndustry, "jobs", sent) : null);
+  const noteHtml = note ? `<p class="muted small mt-10">${tr("{0}; jobs beyond the ones sent here are not listed.", esc(note))}</p>` : "";
+  if (!jobs.length) return `<p class="muted">${tr("No factory jobs for this item in the jobs sent here.{0}", noteHtml)}</p>`;
+  return jobs.map((job) => `<div class="industry-row">${itemIconHtml(job.typeID ?? job.productTypeID, job.name || "", { small: true })}<strong>${esc(job.name || "")}</strong><span>${esc(job.activity || "")}</span><span>${tr("{0} runs · {1} units", num(job.runs), num(job.units))}</span><span>${esc(STATUS[job.status] || job.status || "")}</span>${job.targetName ? `<span class="muted">${tr("for {0}{1}", esc(job.targetName), job.reason ? ` (${esc(job.reason)})` : "")}</span>` : ""}</div>`).join("") + noteHtml;
 }
 
 function detailHtml(vm) {
   const corpName = currentCorp ? currentCorp.corporationName : "";
-  const sub = [vm.kindLabel, vm.reason || "", vm.queueID !== null && vm.queueID !== undefined ? `queue #${num(vm.queueID)}` : "", vm.categoryName || "", vm.typeID > 0 ? `TypeID ${num(vm.typeID)}` : "", corpName].filter(Boolean).join(" · ");
+  const sub = [vm.kindLabel, vm.reason || "", vm.queueID !== null && vm.queueID !== undefined ? tr("queue #{0}", num(vm.queueID)) : "", vm.categoryName || "", vm.typeID > 0 ? `TypeID ${num(vm.typeID)}` : "", corpName].filter(Boolean).join(" · ");
   const hero = `<div class="industry-hero">${itemIconHtml(vm.typeID, vm.name, { size: 128, big: true })}<div><h2>${esc(vm.name)}</h2><div class="handle">${esc(sub)}</div><span class="industry-state industry-tone-${vm.tone}"><i class="industry-dot" aria-hidden="true"></i>${esc(vm.statusLabel)}</span></div></div>`;
   let body = "";
   if (vm.kind === "target") {
@@ -758,65 +761,65 @@ function detailHtml(vm) {
     const linkedQueue = vm.queueEntry || vm.queueEntryAny || null;
     const queueProgressFor = linkedQueue ? queueProgress(linkedQueue) : null;
     const queueText = linkedQueue
-      ? `${esc(linkedQueue.name || vm.name)} (queue entry #${esc(linkedQueue.id ?? "—")}): ${queueProgressFor.built === null ? "—" : num(queueProgressFor.built)} / ${queueProgressFor.quantity === null ? "—" : num(queueProgressFor.quantity)} built · ${esc(STATUS[linkedQueue.status] || linkedQueue.status || "")}`
-      : "Not in the build queue";
-    body = `<section><h3>${icon("target", { size: 15 })}Stock</h3>
-      <div class="drawer-kpi-grid">${kpiBox("Available", available, "Physical stock at the industrial office")}${kpiBox("Target", target)}${kpiBox("Shortfall", shortfall)}</div>
-      ${vm.available !== null && vm.targetUnits !== null ? `<div class="mt-10">${stockBar(`${vm.name}: available of target`, vm.available, vm.targetUnits)}</div>` : `<p class="muted small mt-10">${vm.available === null ? "Physical stock at the industrial office is not known for this item yet." : "No target is set for this item yet."}</p>`}
+      ? tr("{0} (queue entry #{1}): {2} / {3} built · {4}", esc(linkedQueue.name || vm.name), esc(linkedQueue.id ?? "—"), queueProgressFor.built === null ? "—" : num(queueProgressFor.built), queueProgressFor.quantity === null ? "—" : num(queueProgressFor.quantity), esc(STATUS[linkedQueue.status] || linkedQueue.status || ""))
+      : tr("Not in the build queue");
+    body = `<section><h3>${tr("{0}Stock", icon("target", { size: 15 }))}</h3>
+      <div class="drawer-kpi-grid">${kpiBox(tr("Available"), available, tr("Physical stock at the industrial office"))}${kpiBox(tr("Target"), target)}${kpiBox(tr("Shortfall"), shortfall)}</div>
+      ${vm.available !== null && vm.targetUnits !== null ? `<div class="mt-10">${stockBar(tr("{0}: available of target", vm.name), vm.available, vm.targetUnits)}</div>` : `<p class="muted small mt-10">${vm.available === null ? tr("Physical stock at the industrial office is not known for this item yet.") : tr("No target is set for this item yet.")}</p>`}
       ${detailRows([
-        ["Plan reason", esc(vm.reason || "—")],
-        ["Queue entry", vm.queueID ? esc(`#${num(vm.queueID)}`) : (linkedQueue ? esc(`#${linkedQueue.id ?? "—"}`) : "—")],
-        ["Running factory jobs", esc(runningJobsText(vm))],
-        ["Queued factory jobs", esc(queuedJobsText(vm))],
-        ["Planned jobs in plan", esc(plannedJobsText(vm))],
-        ["Build queue", queueText],
+        [tr("Plan reason"), esc(vm.reason || "—")],
+        [tr("Queue entry"), vm.queueID ? esc(`#${num(vm.queueID)}`) : (linkedQueue ? esc(`#${linkedQueue.id ?? "—"}`) : "—")],
+        [tr("Running factory jobs"), esc(runningJobsText(vm))],
+        [tr("Queued factory jobs"), esc(queuedJobsText(vm))],
+        [tr("Planned jobs in plan"), esc(plannedJobsText(vm))],
+        [tr("Build queue"), queueText],
       ])}
       ${jobsUnknownNoteHtml(vm)}${duplicateNoteHtml(vm)}
-      ${linkedQueue ? `<div class="actions mt-12"><button class="btn" type="button" data-industry-open-queue="${esc(vm.queueKey || `queue:${linkedQueue.id}`)}">${icon("list")}<span>Open in build queue</span></button></div>` : ""}
+      ${linkedQueue ? `<div class="actions mt-12"><button class="btn" type="button" data-industry-open-queue="${esc(vm.queueKey || `queue:${linkedQueue.id}`)}">${icon("list")}<span>${tr("Open in build queue")}</span></button></div>` : ""}
     </section>
-    <section><h3>${icon("briefcase", { size: 15 })}Factory jobs</h3>${jobRowsHtml(jobsForVm(vm))}</section>`;
+    <section><h3>${tr("{0}Factory jobs", icon("briefcase", { size: 15 }))}</h3>${jobRowsHtml(jobsForVm(vm))}</section>`;
   } else if (vm.kind === "raw" || vm.kind === "buy") {
     const text = vm.kind === "raw"
-      ? "Miners and PI pilots deliver these to headquarters; builders buy any shortfall."
-      : "What the corporation cannot build here; builders buy it with corp funds.";
-    body = `<section><h3>${icon(vm.kind === "raw" ? "ore" : "cargo", { size: 15 })}${vm.kind === "raw" ? "Raw material" : "Bought instead"}</h3>
-      <div class="drawer-kpi-grid">${kpiBox("Shortfall", vm.shortfall === null ? "—" : num(vm.shortfall))}</div>
+      ? tr("Miners and PI pilots deliver these to headquarters; builders buy any shortfall.")
+      : tr("What the corporation cannot build here; builders buy it with corp funds.");
+    body = `<section><h3>${icon(vm.kind === "raw" ? "ore" : "cargo", { size: 15 })}${vm.kind === "raw" ? tr("Raw material") : tr("Bought instead")}</h3>
+      <div class="drawer-kpi-grid">${kpiBox(tr("Shortfall"), vm.shortfall === null ? "—" : num(vm.shortfall))}</div>
       <p class="muted small mt-10">${esc(text)}</p>
       ${detailRows([
-        ["Still needed", esc(vm.shortfall === null ? "Unknown" : num(vm.shortfall))],
-        ["Running factory jobs", esc(runningJobsText(vm))],
-        ["Queued factory jobs", esc(queuedJobsText(vm))],
-        ["Planned jobs for this item", esc(plannedJobsText(vm))],
+        [tr("Still needed"), esc(vm.shortfall === null ? tr("Unknown") : num(vm.shortfall))],
+        [tr("Running factory jobs"), esc(runningJobsText(vm))],
+        [tr("Queued factory jobs"), esc(queuedJobsText(vm))],
+        [tr("Planned jobs for this item"), esc(plannedJobsText(vm))],
       ])}
-      <p class="muted small mt-10">A shortfall by itself is not shown as running or blocked; running above is counted only from a matching job with status running.</p>
+      <p class="muted small mt-10">${tr("A shortfall by itself is not shown as running or blocked; running above is counted only from a matching job with status running.")}</p>
       ${jobsUnknownNoteHtml(vm)}
     </section>`;
   } else if (vm.kind === "queue") {
     const entry = vm.row || {};
     const remaining = vm.shortfall === null ? "—" : num(vm.shortfall);
-    const bar = vm.quantity !== null ? `<div class="mt-10">${stockBar(`${vm.name}: built of requested`, vm.built, vm.quantity)}</div>` : "";
-    body = `<section><h3>${icon("cargo", { size: 15 })}Build queue</h3>
-      <div class="drawer-kpi-grid">${kpiBox("Built", vm.built === null ? "—" : num(vm.built))}${kpiBox("Requested", vm.quantity === null ? "—" : num(vm.quantity))}${kpiBox("Remaining", remaining)}</div>
+    const bar = vm.quantity !== null ? `<div class="mt-10">${stockBar(tr("{0}: built of requested", vm.name), vm.built, vm.quantity)}</div>` : "";
+    body = `<section><h3>${tr("{0}Build queue", icon("cargo", { size: 15 }))}</h3>
+      <div class="drawer-kpi-grid">${kpiBox(tr("Built"), vm.built === null ? "—" : num(vm.built))}${kpiBox(tr("Requested"), vm.quantity === null ? "—" : num(vm.quantity))}${kpiBox(tr("Remaining"), remaining)}</div>
       ${bar}
       ${detailRows([
-        ["State", esc(vm.statusLabel)],
-        ["Queue entry", esc(`entry #${vm.entryID === null || vm.entryID === undefined ? "—" : num(vm.entryID)} · position #${num(vm.index + 1)}`)],
-        ["Running factory jobs", esc(runningJobsText(vm))],
-        ["Queued factory jobs", esc(queuedJobsText(vm))],
-        ["Planned jobs for this item", esc(plannedJobsText(vm))],
-        ["Position", esc(`#${num(vm.index + 1)}${vm.fit ? ` · ${esc(vm.fit)}` : ""}`)],
-        ["Set by", vm.setBy === "brain" ? `the brain${vm.why ? ` — ${esc(vm.why)}` : ""}` : esc(vm.setBy || "dashboard")],
-        ["Held before queued", vm.baseline > 0 ? esc(`+${num(vm.baseline)} already in the hangar`) : "—"],
-        ["Physical stock at the industrial office", vm.hasInHangar ? (vm.inHangar === null ? "Unknown" : num(vm.inHangar)) : "—"],
-        ["Added", entry.addedAt ? when(entry.addedAt) : "—"],
+        [tr("State"), esc(vm.statusLabel)],
+        [tr("Queue entry"), esc(tr("entry #{0} · position #{1}", vm.entryID === null || vm.entryID === undefined ? "—" : num(vm.entryID), num(vm.index + 1)))],
+        [tr("Running factory jobs"), esc(runningJobsText(vm))],
+        [tr("Queued factory jobs"), esc(queuedJobsText(vm))],
+        [tr("Planned jobs for this item"), esc(plannedJobsText(vm))],
+        [tr("Position"), esc(`#${num(vm.index + 1)}${vm.fit ? ` · ${esc(vm.fit)}` : ""}`)],
+        [tr("Set by"), vm.setBy === "brain" ? tr("the brain{0}", vm.why ? ` — ${esc(vm.why)}` : "") : esc(vm.setBy || tr("dashboard"))],
+        [tr("Held before queued"), vm.baseline > 0 ? esc(tr("+{0} already in the hangar", num(vm.baseline))) : "—"],
+        [tr("Physical stock at the industrial office"), vm.hasInHangar ? (vm.inHangar === null ? tr("Unknown") : num(vm.inHangar)) : "—"],
+        [tr("Added"), entry.addedAt ? when(entry.addedAt) : "—"],
       ])}
       <div class="actions mt-12">${queueActionsHtml(vm)}</div>
-      <p class="muted small mt-10">Queued items come first, top to bottom. What the hangar already held when this was queued is not counted: the queue builds new ones. Factory running is separate from this entry's state: it is counted only from a matching job with status running, while building or being prepared here is the build queue's own state.</p>
+      <p class="muted small mt-10">${tr("Queued items come first, top to bottom. What the hangar already held when this was queued is not counted: the queue builds new ones. Factory running is separate from this entry's state: it is counted only from a matching job with status running, while building or being prepared here is the build queue's own state.")}</p>
       ${jobsUnknownNoteHtml(vm)}${duplicateNoteHtml(vm)}
     </section>
-    <section><h3>${icon("briefcase", { size: 15 })}Factory jobs</h3>${jobRowsHtml(jobsForVm(vm))}</section>`;
+    <section><h3>${tr("{0}Factory jobs", icon("briefcase", { size: 15 }))}</h3>${jobRowsHtml(jobsForVm(vm))}</section>`;
   }
-  return `<div class="drawer-head"><strong>Item details</strong><button class="close" type="button" data-industry-close aria-label="Close" title="Close (Esc)">${icon("close", { size: 18 })}</button></div>${hero}${body}`;
+  return `<div class="drawer-head"><strong>${tr("Item details")}</strong><button class="close" type="button" data-industry-close aria-label="${tr("Close")}" title="${tr("Close (Esc)")}">${icon("close", { size: 18 })}</button></div>${hero}${body}`;
 }
 
 function resolveSelection(models) {
@@ -839,7 +842,7 @@ function renderDetail(focusDrawer = true) {
     return null;
   }
   const previousScroll = root.querySelector(".drawer") ? root.querySelector(".drawer").scrollTop : 0;
-  root.innerHTML = `<div class="drawer-backdrop" data-industry-close></div><aside class="drawer" role="dialog" tabindex="-1" aria-label="${esc(vm.name)} details">${detailHtml(vm)}</aside>`;
+  root.innerHTML = `<div class="drawer-backdrop" data-industry-close></div><aside class="drawer" role="dialog" tabindex="-1" aria-label="${tr("{0} details", esc(vm.name))}">${detailHtml(vm)}</aside>`;
   const drawer = root.querySelector(".drawer");
   if (drawer) {
     drawer.scrollTop = previousScroll;
@@ -874,11 +877,11 @@ function openDetail(kind, key, sourceEl) {
 // worked out) are already in the summary line below, so they get no banner.
 export function industryAlert(industry) {
   if (!industry || !industry.enabled) {
-    return { tone: "bad", title: "Industry chains are off", text: "EVEJS_PLAYER_BOTS_INDUSTRY_CHAINS=0 on this server." };
+    return { tone: "bad", title: tr("Industry chains are off"), text: tr("EVEJS_PLAYER_BOTS_INDUSTRY_CHAINS=0 on this server.") };
   }
-  if (industry.problem) return { tone: "warn", title: "Plan problem", text: String(industry.problem) };
+  if (industry.problem) return { tone: "warn", title: tr("Plan problem"), text: String(industry.problem) };
   if (!industry.botRun && !industry.botMembers) {
-    return { tone: "warn", title: "No bot members", text: "This corporation has no bots to build queued items; its queue is a list only." };
+    return { tone: "warn", title: tr("No bot members"), text: tr("This corporation has no bots to build queued items; its queue is a list only.") };
   }
   return null;
 }
@@ -890,15 +893,15 @@ function alertHtml(industry) {
 }
 
 function corpPickerHtml() {
-  return `<select class="field industry-corp-select" id="industry-corp" aria-label="Corporation">${corpList.map((entry) =>
+  return `<select class="field industry-corp-select" id="industry-corp" aria-label="${tr("Corporation")}">${corpList.map((entry) =>
     `<option value="${entry.corporationID}"${entry.corporationID === selected ? " selected" : ""}>${esc(entry.corporationName || entry.corporationID)} (${num(entry.botCount)})</option>`).join("")}</select>`;
 }
 
 function headHtml(withAdd = false) {
   return `<header class="industry-head">
-    <span class="industry-head-title">${icon("briefcase", { size: 16 })}<h1>Industry</h1></span>
+    <span class="industry-head-title">${icon("briefcase", { size: 16 })}<h1>${tr("Industry")}</h1></span>
     <span class="industry-head-controls">
-      ${withAdd ? `<button class="btn primary small" type="button" data-industry-add-open>${icon("plus")}<span>Add to queue</span></button>` : ""}
+      ${withAdd ? `<button class="btn primary small" type="button" data-industry-add-open>${icon("plus")}<span>${tr("Add to queue")}</span></button>` : ""}
       ${corpPickerHtml()}
       ${devToggle(prefs().developer)}
     </span>
@@ -913,9 +916,9 @@ function corpChipsHtml() {
     const active = corp.corporationID === selected;
     const name = corp.corporationName || String(corp.corporationID);
     const emblem = corpLogo(corp.corporationID, 20) || `<span class="industry-corp-emblem" aria-hidden="true">${esc(initials(name))}</span>`;
-    return `<button type="button" class="industry-corp-chip${active ? " active" : ""}" data-industry-corp="${corp.corporationID}" aria-pressed="${active}" aria-label="${esc(name)} (${num(corp.botCount)} pilots)">${emblem}<span class="industry-corp-name" title="${esc(name)}">${esc(name)}</span><span class="industry-corp-count">${num(corp.botCount)} pilots</span></button>`;
+    return `<button type="button" class="industry-corp-chip${active ? " active" : ""}" data-industry-corp="${corp.corporationID}" aria-pressed="${active}" aria-label="${tr("{0} ({1} pilots)", esc(name), num(corp.botCount))}">${emblem}<span class="industry-corp-name" title="${esc(name)}">${esc(name)}</span><span class="industry-corp-count">${tr("{0} pilots", num(corp.botCount))}</span></button>`;
   };
-  return `<div class="industry-corps" role="group" aria-label="Corporation">${corpList.map(chip).join("")}</div>`;
+  return `<div class="industry-corps" role="group" aria-label="${tr("Corporation")}">${corpList.map(chip).join("")}</div>`;
 }
 
 // One slim line of counts. It scrolls sideways rather than wrapping, so the
@@ -927,14 +930,14 @@ function summaryHtml(industry, models) {
   const openQueue = (industry.queue || []).filter((entry) => entry.status !== "done").length;
   const doneQueue = (industry.queue || []).filter((entry) => entry.status === "done").length;
   const part = (label, value, title = "") => `<span class="industry-summary-part"${title ? ` title="${esc(title)}"` : ""}><span class="industry-summary-label">${esc(label)}</span> <b>${value}</b></span>`;
-  return `<div class="industry-summary" aria-label="Industry summary">
-    ${part("Targets", num(models.targets.length))}
-    ${knownTargets.length ? part("At target", `${num(atTarget)} of ${num(knownTargets.length)}`, "With known stock and target") : part("At target", "—", "Stock not known yet")}
-    ${part("Under way", num((counts.running || 0) + (counts.claimed || 0)), "Running or claimed factory jobs in the full plan counts")}
-    ${part("Waiting", num(counts.queued || 0), "Jobs waiting for a builder")}
-    ${part("Builders", num(industry.builders || 0), "Active in the last 10 minutes")}
-    ${part("Queue", `${num(openQueue)} open · ${num(doneQueue)} done`)}
-    ${industry.plannedAt ? part("Planned", when(industry.plannedAt)) : part("Plan", "not yet")}
+  return `<div class="industry-summary" aria-label="${tr("Industry summary")}">
+    ${part(tr("Targets"), num(models.targets.length))}
+    ${knownTargets.length ? part(tr("At target"), tr("{0} of {1}", num(atTarget), num(knownTargets.length)), tr("With known stock and target")) : part(tr("At target"), "—", tr("Stock not known yet"))}
+    ${part(tr("Under way"), num((counts.running || 0) + (counts.claimed || 0)), tr("Running or claimed factory jobs in the full plan counts"))}
+    ${part(tr("Waiting"), num(counts.queued || 0), tr("Jobs waiting for a builder"))}
+    ${part(tr("Builders"), num(industry.builders || 0), tr("Active in the last 10 minutes"))}
+    ${part(tr("Queue"), tr("{0} open · {1} done", num(openQueue), num(doneQueue)))}
+    ${industry.plannedAt ? part(tr("Planned"), when(industry.plannedAt)) : part(tr("Plan"), tr("not yet"))}
   </div>`;
 }
 
@@ -948,59 +951,59 @@ function toolbarHtml(industry, models) {
     const count = base.filter((vm) => applies(vm, id)).length;
     return `<button type="button" class="chip${ui.filter === id ? " on" : ""}" data-industry-filter="${id}" aria-pressed="${ui.filter === id}"${title ? ` title="${esc(title)}"` : ""}>${esc(label)} ${num(count)}</button>`;
   }).join("");
-  const sortOptions = [["default", "Default order"], ["shortages", "Shortages first"], ["ratio", "Lowest stock ratio"], ["name", "Name A–Z"]]
+  const sortOptions = [["default", tr("Default order")], ["shortages", tr("Shortages first")], ["ratio", tr("Lowest stock ratio")], ["name", tr("Name A–Z")]]
     .map(([value, label]) => `<option value="${value}"${ui.sort === value ? " selected" : ""}>${esc(label)}</option>`).join("");
   const categories = (catalog && catalog.categories) || [];
-  const categoryOptions = `<option value="0"${ui.category === 0 ? " selected" : ""}>All categories</option>${categories.map((entry) =>
+  const categoryOptions = `<option value="0"${ui.category === 0 ? " selected" : ""}>${tr("All categories")}</option>${categories.map((entry) =>
     `<option value="${entry.id}"${Number(entry.id) === ui.category ? " selected" : ""}>${esc(entry.name)}</option>`).join("")}`;
   const rawShown = models.raw.filter((vm) => vm.kind === "raw").length;
   const buyShown = models.raw.length - rawShown;
   const tabs = [
-    ["targets", "Stock targets", "target", models.targets.length],
-    ["raw", "Raw materials", "ore", totalFor(industry, "raw", rawShown) + totalFor(industry, "buy", buyShown)],
-    ["queue", "Build queue", "cargo", models.queue.length],
+    ["targets", tr("Stock targets"), "target", models.targets.length],
+    ["raw", tr("Raw materials"), "ore", totalFor(industry, "raw", rawShown) + totalFor(industry, "buy", buyShown)],
+    ["queue", tr("Build queue"), "cargo", models.queue.length],
   ];
   let queueTools = "";
   if (ui.tab === "queue" && (industry.queue || []).length) {
     const done = (industry.queue || []).some((entry) => entry.status === "done");
     queueTools = `<span class="industry-queue-tools">
-      ${done ? `<button class="btn ghost small" type="button" data-queue="clear-done" data-corp="${esc(selected)}">${icon("check")}<span>Clear finished</span></button>` : ""}
-      <button class="btn ghost small" type="button" data-queue="clear" data-corp="${esc(selected)}">${icon("trash")}<span>Clear queue</span></button>
+      ${done ? `<button class="btn ghost small" type="button" data-queue="clear-done" data-corp="${esc(selected)}">${icon("check")}<span>${tr("Clear finished")}</span></button>` : ""}
+      <button class="btn ghost small" type="button" data-queue="clear" data-corp="${esc(selected)}">${icon("trash")}<span>${tr("Clear queue")}</span></button>
     </span>`;
   }
   return `<div class="industry-toolbar">
-    <nav class="tabs industry-tabs" role="tablist" aria-label="Industry sections">${tabs.map(([id, label, iconName, count]) => `<button type="button" role="tab" data-industry-tab="${id}" class="${ui.tab === id ? "active" : ""}" aria-selected="${ui.tab === id}">${icon(iconName, { size: 15 })}<span>${esc(label)}</span><span class="tab-count">${num(count)}</span></button>`).join("")}</nav>
-    <input class="field industry-search" id="industry-search" type="search" placeholder="Search items / Type ID" aria-label="Search items" value="${esc(ui.search)}">
-    <select class="field industry-category" id="industry-category" aria-label="Filter by category">${categoryOptions}</select>
-    <div class="chips industry-chips" role="group" aria-label="Status filter">${chips}</div>
+    <nav class="tabs industry-tabs" role="tablist" aria-label="${tr("Industry sections")}">${tabs.map(([id, label, iconName, count]) => `<button type="button" role="tab" data-industry-tab="${id}" class="${ui.tab === id ? "active" : ""}" aria-selected="${ui.tab === id}">${icon(iconName, { size: 15 })}<span>${esc(label)}</span><span class="tab-count">${num(count)}</span></button>`).join("")}</nav>
+    <input class="field industry-search" id="industry-search" type="search" placeholder="${tr("Search items / Type ID")}" aria-label="${tr("Search items")}" value="${esc(ui.search)}">
+    <select class="field industry-category" id="industry-category" aria-label="${tr("Filter by category")}">${categoryOptions}</select>
+    <div class="chips industry-chips" role="group" aria-label="${tr("Status filter")}">${chips}</div>
     ${queueTools}
     <span class="grow"></span>
-    <select class="field industry-sort" id="industry-sort" aria-label="Sort by">${sortOptions}</select>
+    <select class="field industry-sort" id="industry-sort" aria-label="${tr("Sort by")}">${sortOptions}</select>
   </div>`;
 }
 
 function addPanelHtml(industry) {
   return `<details class="panel industry-section" id="industry-add-panel" data-industry-add ${addOpen ? "open" : ""}>
-    <summary>${icon("chevron-right", { size: 16, cls: "industry-chev" })}${icon("plus", { size: 17 })}<span>Add item or whole fit</span><span class="muted small">At most ${num(industry.maxQueue || 20)} open items</span></summary>
+    <summary>${icon("chevron-right", { size: 16, cls: "industry-chev" })}${icon("plus", { size: 17 })}<span>${tr("Add item or whole fit")}</span><span class="muted small">${tr("At most {0} open items", num(industry.maxQueue || 20))}</span></summary>
     <div class="panel-body">
       <form class="subform" id="industry-add">
         <span id="industry-picker">${pickerHtml()}</span>
-        <input class="field" id="industry-add-qty" name="quantity" type="number" min="1" max="100000" value="${esc(addQty)}" required style="max-width:8rem" aria-label="Quantity">
-        <button class="btn primary" type="submit">${icon("plus")}<span>Add to queue</span></button>
+        <input class="field" id="industry-add-qty" name="quantity" type="number" min="1" max="100000" value="${esc(addQty)}" required style="max-width:8rem" aria-label="${tr("Quantity")}">
+        <button class="btn primary" type="submit">${icon("plus")}<span>${tr("Add to queue")}</span></button>
       </form>
       <form class="subform" id="industry-fit">
         <span id="industry-fit-picker">${fitPickerHtml()}</span>
-        <input class="field" id="industry-fit-qty" name="quantity" type="number" min="1" max="50" value="${esc(fitQty)}" required style="max-width:6rem" aria-label="Copies">
-        <button class="btn ghost" type="submit">${icon("ship")}<span>Queue whole fit</span></button>
+        <input class="field" id="industry-fit-qty" name="quantity" type="number" min="1" max="50" value="${esc(fitQty)}" required style="max-width:6rem" aria-label="${tr("Copies")}">
+        <button class="btn ghost" type="submit">${icon("ship")}<span>${tr("Queue whole fit")}</span></button>
       </form>
-      <p class="muted small mt-4">At most ${num(industry.maxQueue || 20)} open items. Queued items come first, top to bottom; finished items stay in the corporation hangar at headquarters (Industry) and are never sold. What the hangar already held when you queued an item is not counted: the queue builds new ones.</p>
+      <p class="muted small mt-4">${tr("At most {0} open items. Queued items come first, top to bottom; finished items stay in the corporation hangar at headquarters (Industry) and are never sold. What the hangar already held when you queued an item is not counted: the queue builds new ones.", num(industry.maxQueue || 20))}</p>
     </div>
   </details>`;
 }
 
 function gridHtml(models, visible) {
   if (!visible.length) {
-    return `<section class="industry-grid" aria-label="Items"><div class="empty-state industry-empty">${icon("search", { size: 34 })}<strong>No matching items</strong><span>Try another search or filter.</span><button class="btn small" type="button" data-industry-clear>Clear filters</button></div></section>`;
+    return `<section class="industry-grid" aria-label="${tr("Items")}"><div class="empty-state industry-empty">${icon("search", { size: 34 })}<strong>${tr("No matching items")}</strong><span>${tr("Try another search or filter.")}</span><button class="btn small" type="button" data-industry-clear>${tr("Clear filters")}</button></div></section>`;
   }
   if (ui.tab === "raw") {
     const group = (kind, title, iconName) => {
@@ -1008,16 +1011,16 @@ function gridHtml(models, visible) {
       if (!items.length) return "";
       return `<h3 class="section-title industry-group-title">${icon(iconName, { size: 16 })}${esc(title)} <span class="muted small">${num(items.length)}</span></h3><div class="industry-grid">${items.map(shortfallTile).join("")}</div>`;
     };
-    return `<section aria-label="Raw materials">${group("raw", "Raw materials needed", "ore")}${group("buy", "Bought instead", "cargo")}</section>`;
+    return `<section aria-label="${tr("Raw materials")}">${group("raw", tr("Raw materials needed"), "ore")}${group("buy", tr("Bought instead"), "cargo")}</section>`;
   }
   const renderTile = ui.tab === "targets" ? targetTile : queueTile;
-  return `<section class="industry-grid" aria-label="Items">${visible.map(renderTile).join("")}</section>`;
+  return `<section class="industry-grid" aria-label="${tr("Items")}">${visible.map(renderTile).join("")}</section>`;
 }
 
 function noteHtml(models, visible, industry) {
   const basis = ui.tab === "targets"
-    ? "Available / Target · Physical stock at the industrial office"
-    : ui.tab === "raw" ? "Shortfall only" : "Built / Requested";
+    ? tr("Available / Target · Physical stock at the industrial office")
+    : ui.tab === "raw" ? tr("Shortfall only") : tr("Built / Requested");
   let total = ui.tab === "targets" ? models.targets.length : models.queue.length;
   const notes = [];
   if (ui.tab === "raw") {
@@ -1025,12 +1028,12 @@ function noteHtml(models, visible, industry) {
     const buyShown = models.raw.length - rawShown;
     total = totalFor(industry, "raw", rawShown) + totalFor(industry, "buy", buyShown);
     notes.push(
-      truncationNote("Raw materials list", rawShown, industry && industry.totals ? industry.totals.raw : null),
-      truncationNote("Bought instead list", buyShown, industry && industry.totals ? industry.totals.buy : null),
+      truncationNote(tr("Raw materials list"), rawShown, industry && industry.totals ? industry.totals.raw : null),
+      truncationNote(tr("Bought instead list"), buyShown, industry && industry.totals ? industry.totals.buy : null),
     );
   }
   const extra = notes.filter(Boolean).join(" · ");
-  return `<p class="muted small industry-note">Showing ${num(visible.length)} / ${num(total)} · ${esc(basis)} · Select an item for details${extra ? ` · ${esc(extra)}` : ""}</p>`;
+  return `<p class="muted small industry-note">${tr("Showing {0} / {1} · {2} · Select an item for details{3}", num(visible.length), num(total), esc(basis), extra ? ` · ${esc(extra)}` : "")}</p>`;
 }
 
 function sectionPanel(id, iconName, title, countText, body) {
@@ -1042,29 +1045,29 @@ function sectionPanel(id, iconName, title, countText, body) {
 
 function lowerSectionsHtml(industry) {
   const jobRows = (industry.jobs || []).filter((job) => job.status !== "done" || prefs().developer).slice(0, 80);
-  const jobsBody = jobRows.length ? jobRows.map((job) => `<div class="industry-row">${itemIconHtml(job.typeID, job.name || "", { small: true })}<strong>${esc(job.name || "")}</strong><span>${esc(job.activity || "")}</span><span>${num(job.runs)} runs · ${num(job.units)} units</span><span>${esc(STATUS[job.status] || job.status || "")}</span>${job.targetName ? `<span class="muted">for ${esc(job.targetName)}${job.reason ? ` (${esc(job.reason)})` : ""}</span>` : ""}</div>`).join("") : `<p class="muted">No open jobs.</p>`;
+  const jobsBody = jobRows.length ? jobRows.map((job) => `<div class="industry-row">${itemIconHtml(job.typeID, job.name || "", { small: true })}<strong>${esc(job.name || "")}</strong><span>${esc(job.activity || "")}</span><span>${tr("{0} runs · {1} units", num(job.runs), num(job.units))}</span><span>${esc(STATUS[job.status] || job.status || "")}</span>${job.targetName ? `<span class="muted">${tr("for {0}{1}", esc(job.targetName), job.reason ? ` (${esc(job.reason)})` : "")}</span>` : ""}</div>`).join("") : `<p class="muted">${tr("No open jobs.")}</p>`;
   let needsHtml = "";
   if (industry.botRun) {
-    const needs = (industry.needs || []).map((row) => `<div class="industry-row">${itemIconHtml(row.typeID, row.name || "", { small: true })}<strong>${esc(row.name)}</strong><span>${num(row.units)} units</span></div>`).join("") || `<p class="muted">Nothing needed.</p>`;
-    const shortlist = (industry.shortlist || []).map((row) => `<div class="industry-row">${itemIconHtml(row.typeID, row.name || "", { small: true })}<strong>${esc(row.name)}</strong><span>${Math.round((row.margin || 0) * 100)}% margin</span><span>${num(row.unitCost)} unit cost</span></div>`).join("") || `<p class="muted">Not priced yet.</p>`;
-    needsHtml = sectionPanel("needs", "users", "Needed & profitable products", "", `<div class="grid-2 top"><div><h3 class="section-title">${icon("users", { size: 15 })}Needed</h3><p class="muted small mb-8">Ships and modules on its pilots' ladders, still to build.</p>${needs}</div><div><h3 class="section-title">${icon("target", { size: 15 })}Profitable products</h3><p class="muted small mb-8">The brain picks from these when nothing is needed.</p>${shortlist}</div></div>`);
+    const needs = (industry.needs || []).map((row) => `<div class="industry-row">${itemIconHtml(row.typeID, row.name || "", { small: true })}<strong>${esc(row.name)}</strong><span>${tr("{0} units", num(row.units))}</span></div>`).join("") || `<p class="muted">${tr("Nothing needed.")}</p>`;
+    const shortlist = (industry.shortlist || []).map((row) => `<div class="industry-row">${itemIconHtml(row.typeID, row.name || "", { small: true })}<strong>${esc(row.name)}</strong><span>${tr("{0}% margin", Math.round((row.margin || 0) * 100))}</span><span>${tr("{0} unit cost", num(row.unitCost))}</span></div>`).join("") || `<p class="muted">${tr("Not priced yet.")}</p>`;
+    needsHtml = sectionPanel("needs", "users", tr("Needed & profitable products"), "", `<div class="grid-2 top"><div><h3 class="section-title">${tr("{0}Needed", icon("users", { size: 15 }))}</h3><p class="muted small mb-8">${tr("Ships and modules on its pilots' ladders, still to build.")}</p>${needs}</div><div><h3 class="section-title">${tr("{0}Profitable products", icon("target", { size: 15 }))}</h3><p class="muted small mb-8">${tr("The brain picks from these when nothing is needed.")}</p>${shortlist}</div></div>`);
   }
   const historyBody = (industry.history || []).length
     ? `<ul>${industry.history.map((row) => `<li><span class="muted small">${when(row.at)}</span> ${esc(row.message)}</li>`).join("")}</ul>`
-    : `<p class="muted">Nothing yet.</p>`;
+    : `<p class="muted">${tr("Nothing yet.")}</p>`;
   // industry.sold is the plan's listSellOrder successes: items listed for
   // sale, not confirmed sales or revenue, so the section reads "Listed".
   const listedBody = (industry.sold || []).length
-    ? industry.sold.map((row) => `<div class="industry-row">${itemIconHtml(row.typeID, row.name || "", { small: true })}<strong>${esc(row.name)}</strong><span>${num(row.quantity)} listed</span><span>${typeof row.price === "number" && Number.isFinite(row.price) ? num(Math.round(row.price)) : "—"}</span></div>`).join("")
-    : `<p class="muted">Nothing listed yet.</p>`;
+    ? industry.sold.map((row) => `<div class="industry-row">${itemIconHtml(row.typeID, row.name || "", { small: true })}<strong>${esc(row.name)}</strong><span>${tr("{0} listed", num(row.quantity))}</span><span>${typeof row.price === "number" && Number.isFinite(row.price) ? num(Math.round(row.price)) : "—"}</span></div>`).join("")
+    : `<p class="muted">${tr("Nothing listed yet.")}</p>`;
   const sentJobs = (industry.jobs || []).length;
   const totalJobs = totalFor(industry, "jobs", sentJobs);
-  const jobsCount = `${num(jobRows.length)} shown of ${num(totalJobs)} jobs${sentJobs < totalJobs ? ` (server sent first ${num(sentJobs)})` : ""} · deepest first: reactions and components, invention, then the product`;
-  return `${sectionPanel("jobs", "briefcase", "Jobs", jobsCount, jobsBody)}
+  const jobsCount = tr("{0} shown of {1} jobs{2} · deepest first: reactions and components, invention, then the product", num(jobRows.length), num(totalJobs), sentJobs < totalJobs ? (" " + tr("(server sent first {0})", num(sentJobs))) : "");
+  return `${sectionPanel("jobs", "briefcase", tr("Jobs"), jobsCount, jobsBody)}
     ${needsHtml}
     <div class="grid-2 top">
-      ${sectionPanel("history", "history", "Plan log", "", historyBody)}
-      ${sectionPanel("sold", "list", "Listed", "Doctrine and profit items listed at headquarters.", listedBody)}
+      ${sectionPanel("history", "history", tr("Plan log"), "", historyBody)}
+      ${sectionPanel("sold", "list", tr("Listed"), tr("Doctrine and profit items listed at headquarters."), listedBody)}
     </div>`;
 }
 
@@ -1089,8 +1092,8 @@ function paint() {
     ${gridHtml(models, visible)}
     ${noteHtml(models, visible, industry)}
     ${lowerSectionsHtml(industry)}
-    <p class="muted small">For the love of the Emperor, please open an issue on the linked GitHub if something is not working as intended, rather than reporting it in Discord.</p>
-    ${prefs().developer ? devBlock("Raw industry overview", industry) : ""}
+    <p class="muted small">${tr("For the love of the Emperor, please open an issue on the linked GitHub if something is not working as intended, rather than reporting it in Discord.")}</p>
+    ${prefs().developer ? devBlock(tr("Raw industry overview"), industry) : ""}
   </div>`;
   const view = $("view");
   // A live refresh must not move the reader: keep page scroll and the
@@ -1132,7 +1135,7 @@ async function draw() {
     if (!current()) return;
     currentCorp = null;
     currentIndustry = null;
-    $("view").innerHTML = `<div class="industry-page">${headHtml()}${emptyState("briefcase", "No corporations yet", "Corporations appear once bots join them.")}</div>`;
+    $("view").innerHTML = `<div class="industry-page">${headHtml()}${emptyState("briefcase", tr("No corporations yet"), tr("Corporations appear once bots join them."))}</div>`;
     return;
   }
   const corpID = corp.corporationID;
@@ -1149,18 +1152,18 @@ async function draw() {
 
 async function run(action, args, confirmText, corpID = selected) {
   if (commandInFlight) {
-    toast("Another industry action is already running.", "bad");
+    toast(tr("Another industry action is already running."), "bad");
     return;
   }
   if (!corpID || corpID !== selected) {
-    toast("Corporation changed — action cancelled.", "bad");
+    toast(tr("Corporation changed — action cancelled."), "bad");
     return;
   }
   commandInFlight = true;
   try {
-    if (confirmText && !(await confirmDialog("Confirm", confirmText, "Yes"))) return;
+    if (confirmText && !(await confirmDialog(tr("Confirm"), confirmText, tr("Yes")))) return;
     if (corpID !== selected) {
-      toast("Corporation changed — action cancelled.", "bad");
+      toast(tr("Corporation changed — action cancelled."), "bad");
       return;
     }
     try {
@@ -1178,13 +1181,13 @@ function handleQueueAction(button) {
   const entryID = Number(button.dataset.id) || 0;
   const corpID = Number(button.dataset.corp) || 0;
   if (!corpID || corpID !== selected) {
-    toast("Corporation changed — action cancelled.", "bad");
+    toast(tr("Corporation changed — action cancelled."), "bad");
     return;
   }
   if (kind === "up" || kind === "down") return void run("industry-queue-move", { entryID, direction: kind }, undefined, corpID);
   if (kind === "remove") return void run("industry-queue-remove", { entryID }, undefined, corpID);
   if (kind === "clear-done") return void run("industry-queue-clear", { onlyDone: true }, undefined, corpID);
-  if (kind === "clear") return void run("industry-queue-clear", {}, "Clear this corporation's whole build queue? Jobs already running finish.", corpID);
+  if (kind === "clear") return void run("industry-queue-clear", {}, tr("Clear this corporation's whole build queue? Jobs already running finish."), corpID);
   return undefined;
 }
 
@@ -1298,11 +1301,11 @@ function onViewSubmit(event) {
   const form = event.target;
   if (form.id === "industry-add") {
     event.preventDefault();
-    if (!pick.typeID) return toast("Choose a category, a group and an item.", "bad");
+    if (!pick.typeID) return toast(tr("Choose a category, a group and an item."), "bad");
     void run("industry-queue-add", { item: String(pick.typeID), quantity: Number(new FormData(form).get("quantity")) || 1 });
   } else if (form.id === "industry-fit") {
     event.preventDefault();
-    if (!fitPick.key) return toast("Choose a ship class, a ship and a fit.", "bad");
+    if (!fitPick.key) return toast(tr("Choose a ship class, a ship and a fit."), "bad");
     void run("industry-queue-fit", { fitKey: fitPick.key, quantity: Number(new FormData(form).get("quantity")) || 1 });
   }
 }
@@ -1378,7 +1381,7 @@ function bindViewEvents() {
 export async function render(ctx) {
   ctxRef = ctx;
   bindViewEvents();
-  ctx.setCrumbs([{ label: "Industry", href: "#industry" }]);
+  ctx.setCrumbs([{ label: tr("Industry"), href: "#industry" }]);
   const param = ctx.param && Number(ctx.param) ? Number(ctx.param) : 0;
   if (param && param !== selected) {
     detailSelection = null;

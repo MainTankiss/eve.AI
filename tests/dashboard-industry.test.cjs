@@ -137,7 +137,7 @@ test("search matches names, type IDs and every word", async () => {
 
 test("the redesigned page keeps every command, picker and section", () => {
   for (const label of ["Stock targets", "Raw materials", "Build queue"]) assert.ok(view.includes(`"${label}"`), label);
-  assert.ok(view.includes('placeholder="Search items / Type ID"'));
+  assert.ok(view.includes('placeholder="${tr("Search items / Type ID")}"'));
   assert.ok(view.includes('id="industry-corp"'), "corporation selection");
   assert.ok(view.includes('id="industry-add"') && view.includes('id="industry-fit"'), "add item and whole-fit forms");
   assert.ok(view.includes('data-pick="category"') && view.includes('data-pick="group"') && view.includes('data-pick="item"'), "item picker");
@@ -268,8 +268,8 @@ test("Running and Blocked mean only what each tab's payload proves", async () =>
   const filters = view.slice(view.indexOf("function filterList"), view.indexOf("// -------------------------------------------------------------------- icons"));
   const rawLine = filters.split("\n").find((line) => line.includes('tab === "raw"'));
   assert.ok(rawLine && !rawLine.includes("running") && !rawLine.includes("blocked"), "raw tab has no Running/Blocked filter");
-  assert.ok(filters.includes('["running", "Running"'), "targets/queue tabs offer Running");
-  assert.ok(filters.includes('["blocked", "Blocked"'), "targets/queue tabs offer Blocked");
+  assert.ok(filters.includes('["running", tr("Running")'), "targets/queue tabs offer Running");
+  assert.ok(filters.includes('["blocked", tr("Blocked")'), "targets/queue tabs offer Blocked");
 });
 
 test("server totals replace truncated counts and truncation is disclosed", async () => {
@@ -284,8 +284,8 @@ test("server totals replace truncated counts and truncation is disclosed", async
   assert.equal(mod.truncationNote("Raw materials list", 60, 60), "", "nothing cut, nothing said");
   assert.equal(mod.truncationNote("Raw materials list", 60, null), "", "no total, no claim");
   assert.ok(view.includes('totalFor(industry, "raw", rawShown)'), "tab count uses the true raw total");
-  assert.ok(view.includes('truncationNote("Raw materials list"'), "raw truncation is disclosed under the grid");
-  assert.ok(view.includes('truncationNote("Bought instead list"'), "buy truncation is disclosed under the grid");
+  assert.ok(view.includes('truncationNote(tr("Raw materials list")'), "raw truncation is disclosed under the grid");
+  assert.ok(view.includes('truncationNote(tr("Bought instead list")'), "buy truncation is disclosed under the grid");
   assert.ok(view.includes("(server sent first"), "jobs section says when the server list itself was cut");
 });
 
@@ -346,11 +346,11 @@ test("compact chrome: inline header, one-row corp strip, one-line summary, slim 
 });
 
 test("queue actions stay labelled and reachable at tile size", () => {
-  assert.ok(view.includes('aria-label="Move ${esc(vm.name)} earlier"'), "move-earlier is named");
-  assert.ok(view.includes('aria-label="Move ${esc(vm.name)} later"'), "move-later is named");
-  assert.ok(view.includes('aria-label="Remove ${esc(vm.name)} from the queue"'), "remove is named in grid and drawer alike");
+  assert.ok(view.includes('aria-label="${tr("Move {0} earlier", esc(vm.name))}"'), "move-earlier is named");
+  assert.ok(view.includes('aria-label="${tr("Move {0} later", esc(vm.name))}"'), "move-later is named");
+  assert.ok(view.includes('aria-label="${tr("Remove {0} from the queue", esc(vm.name))}"'), "remove is named in grid and drawer alike");
   assert.ok(view.includes('data-queue="remove"'), "remove action kept");
-  assert.ok(view.includes('aria-label="${esc(vm.name)} details"'), "tiles open accessible details");
+  assert.ok(view.includes('aria-label="${tr("{0} details", esc(vm.name))}"'), "tiles open accessible details");
   assert.ok(css.includes(".industry-tile-bottom"), "queue actions share the tile foot row");
 });
 

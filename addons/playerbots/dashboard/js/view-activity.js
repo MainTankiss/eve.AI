@@ -1,3 +1,8 @@
+import { activityText } from "./i18n.js";
+import { serverMessage } from "./server-messages.js";
+import { translator, englishOnly } from "./i18n.js";
+const tr = translator("view-activity");
+
 // Activity: what every pilot is doing right now and why the rest are not
 // working.
 
@@ -17,9 +22,9 @@ function headerHtml(summary) {
   const autowork = activity.autowork || {};
   const seeding = autowork.seeding || {};
   const pill = autowork.enabled === false
-    ? `<a class="pill warn" href="#settings">${icon("pause", { size: 16 })}Autonomous work off${seeding.active ? ` · seeding ${num(seeding.rosterCount)} / ${num(seeding.target)}` : ""}</a>`
-    : `<a class="pill good" href="#settings">${icon("bolt", { size: 16 })}Autonomous work on</a>`;
-  return pageHead("activity", "Activity", `What every pilot is doing right now, and why the rest are not working.`, `<span class="head-actions">${pill}${devToggle(prefs().developer)}</span>`);
+    ? `<a class="pill warn" href="#settings">${tr("{0}Autonomous work off{1}", icon("pause", { size: 16 }), seeding.active ? (" " + tr("· seeding {0} / {1}", num(seeding.rosterCount), num(seeding.target))) : "")}</a>`
+    : `<a class="pill good" href="#settings">${tr("{0}Autonomous work on", icon("bolt", { size: 16 }))}</a>`;
+  return pageHead("activity", tr("Activity"), tr("What every pilot is doing right now, and why the rest are not working."), `<span class="head-actions">${pill}${devToggle(prefs().developer)}</span>`);
 }
 
 function processNode(id) {
@@ -45,15 +50,15 @@ function nowHtml(summary) {
   const share = total ? Math.round(working * 100 / total) : 0;
   const idle = Math.max(0, total - working);
   const flying = Math.min(live, inSpace);
-  const story = `<p class="story"><b>${num(working)}</b> of ${num(total)} pilots are working (${share}%): <b>${num(inSpace)}</b> flying in space, <b>${num(asleep)}</b> docked between steps${holding ? `, <b>${num(holding)}</b> held up` : ""}. <b>${num(idle)}</b> are idle or off. ${humans ? `${num(humans)} player${humans === 1 ? " is" : "s are"} online: bots near you fly for real; the rest work on paper.` : "No player is online, so bots out of sight work on paper."}</p>`;
+  const story = `<p class="story"><b>${num(working)}</b> ${tr("of {0} pilots are working ({1}%):", num(total), share)} <b>${num(inSpace)}</b> ${tr("flying in space,")} <b>${num(asleep)}</b> ${tr("docked between steps{0}.", holding ? `, <b>${num(holding)}</b> ${tr("held up")}` : "")} <b>${num(idle)}</b> ${tr("are idle or off. {0}", humans ? tr("{0} player{1} online: bots near you fly for real; the rest work on paper.", num(humans), englishOnly(humans === 1 ? " is" : "s are")) : tr("No player is online, so bots out of sight work on paper."))}</p>`;
   const bar = stack([
-    { label: "Flying in space", value: inSpace, tone: "accent" },
-    { label: "Working docked", value: Math.max(0, live - flying), tone: "good" },
-    { label: "Asleep between steps", value: asleep, tone: "violet" },
-    { label: "Held up", value: holding, tone: "warn" },
-    { label: "Idle or off", value: idle, tone: "muted" },
+    { label: tr("Flying in space"), value: inSpace, tone: "accent" },
+    { label: tr("Working docked"), value: Math.max(0, live - flying), tone: "good" },
+    { label: tr("Asleep between steps"), value: asleep, tone: "violet" },
+    { label: tr("Held up"), value: holding, tone: "warn" },
+    { label: tr("Idle or off"), value: idle, tone: "muted" },
   ]);
-  return `<div class="panel"><div class="panel-head"><div><h2>${icon("activity")}Right now</h2></div></div><div class="panel-body">${story}<div class="stack-wrap">${bar}</div></div></div>`;
+  return `<div class="panel"><div class="panel-head"><div><h2>${tr("{0}Right now", icon("activity"))}</h2></div></div><div class="panel-body">${story}<div class="stack-wrap">${bar}</div></div></div>`;
 }
 
 function statsHtml(summary, trend) {
@@ -61,10 +66,10 @@ function statsHtml(summary, trend) {
   const working = (activity.states || []).find((state) => state.id === "working");
   const target = Number(roster.target) || 0;
   return `<div class="stats">
-    ${stat("Pilots", num(roster.total), target ? `target ${num(target)}` : "", "cyan", "users", sparkline(trend.total))}
-    ${stat("Online", num(roster.online), `${num(roster.offline)} offline`, "green", "bolt", sparkline(trend.online))}
-    ${stat("In space", num(roster.inSpace), `${num(Number(roster.dockedAtStation || 0) + Number(roster.dockedAtStructure || 0))} docked`, "violet", "ship", sparkline(trend.inSpace))}
-    ${stat("Working", num(working ? working.count : 0), `${num(roster.connectedHumans)} capsuleer${Number(roster.connectedHumans) === 1 ? "" : "s"} online`, "amber", "briefcase", sparkline(trend.working))}
+    ${stat(tr("Pilots"), num(roster.total), target ? tr("target {0}", num(target)) : "", "cyan", "users", sparkline(trend.total))}
+    ${stat(tr("Online"), num(roster.online), tr("{0} offline", num(roster.offline)), "green", "bolt", sparkline(trend.online))}
+    ${stat(tr("In space"), num(roster.inSpace), tr("{0} docked", num(Number(roster.dockedAtStation || 0) + Number(roster.dockedAtStructure || 0))), "violet", "ship", sparkline(trend.inSpace))}
+    ${stat(tr("Working"), num(working ? working.count : 0), tr("{0} capsuleer{1} online", num(roster.connectedHumans), englishOnly(Number(roster.connectedHumans) === 1 ? "" : "s")), "amber", "briefcase", sparkline(trend.working))}
   </div>`;
 }
 
@@ -91,17 +96,17 @@ function noticesHtml(summary) {
   const autowork = activity.autowork || {};
   const seeding = autowork.seeding || {};
   if (autowork.enabled === false) {
-    notes.push(notice(`<strong>Autonomous work is off.</strong> ${seeding.active
-      ? `The roster is seeding (${num(seeding.rosterCount)} of ${num(seeding.target)}), so pilots stand by. Turn work on in <a href="#settings">Settings</a> when seeding finishes.`
-      : `Pilots only run orders you give them. Turn it on in <a href="#settings">Settings</a>.`} Operations already running still finish.`));
+    notes.push(notice(`<strong>${tr("Autonomous work is off.")}</strong> ${tr("{0} Operations already running still finish.", seeding.active
+      ? `${tr("The roster is seeding ({0} of {1}), so pilots stand by. Turn work on in", num(seeding.rosterCount), num(seeding.target))} <a href="#settings">${tr("Settings")}</a> ${tr("when seeding finishes.")}`
+      : `${tr("Pilots only run orders you give them. Turn it on in")} <a href="#settings">${tr("Settings")}</a>.`)}`));
   }
   const limit = Number(summary.systemCapacity?.autonomousBotsPerSystem) || 0;
   const crowded = (summary.systems || []).filter((s) => s.overAutonomousLimit);
   if (limit && crowded.length) {
     const extra = crowded.reduce((sum, s) => sum + Math.max(0, s.botCount - limit), 0);
-    notes.push(notice(`<strong>${num(crowded.length)} systems hold more pilots than the per-system limit of ${num(limit)}</strong> (${num(extra)} over). New pilots are created in their race's starter system without checking the limit; the limit only stops pilots entering space there and makes the director move residents out when it assigns work. Expect the director to relocate about ${num(extra)} pilots, a batch at a time, once work starts. <a href="#world">See systems</a>.`, "info"));
+    notes.push(notice(`<strong>${tr("{0} systems hold more pilots than the per-system limit of {1}", num(crowded.length), num(limit))}</strong> ${tr("({0} over). New pilots are created in their race's starter system without checking the limit; the limit only stops pilots entering space there and makes the director move residents out when it assigns work. Expect the director to relocate about {1} pilots, a batch at a time, once work starts.", num(extra), num(extra))} <a href="#world">${tr("See systems")}</a>.`, "info"));
   }
-  if (activity.directorError) notes.push(notice(`<strong>Director error:</strong> ${esc(activity.directorError)}`, "error"));
+  if (activity.directorError) notes.push(notice(`<strong>${tr("Director error:")}</strong> ${esc(activity.directorError)}`, "error"));
   return notes.join("");
 }
 
@@ -112,10 +117,10 @@ function breakdownHtml() {
   const top = Math.max(1, ...activities.map((a) => Number(a.count) || 0), ...reasons.map((r) => Number(r.count) || 0));
   const bar = (count) => `<span class="bd-bar"><i style="width:${Math.max(2, Math.round((Number(count) || 0) * 100 / top))}%"></i></span>`;
   return `<div class="grid-2 top">
-    <div class="panel"><div class="panel-head"><div><h2>${icon("briefcase")}Working on</h2><p>Pilots working, travelling or holding, by job. Click one to list them.</p></div></div>
-      <div class="panel-body breakdown">${activities.map((a) => `<button type="button" data-activity="${esc(a.id)}" class="${roster.activity === a.id ? "on" : ""}"><span class="bd-label">${icon(jobIcon(a.id), { size: 18 })}<span>${esc(a.label)}</span></span><b>${num(a.count)}</b>${bar(a.count)}</button>`).join("") || emptyState("briefcase", "No pilot is working right now")}</div></div>
-    <div class="panel"><div class="panel-head"><div><h2>${icon("clock")}Why not working</h2><p>Everyone else, by reason. Click one to list them.</p></div></div>
-      <div class="panel-body breakdown">${reasons.map((r) => `<button type="button" data-reason="${esc(r.id)}" class="${roster.reason === r.id ? "on" : ""}"><span class="bd-label">${icon(jobIcon(r.id), { size: 18 })}<span>${esc(r.label)}</span></span><b>${num(r.count)}</b>${bar(r.count)}${r.id === "cooldown" && cooldowns.length ? `<span class="sub">${cooldowns.slice(0, 4).map((c) => `${num(c.count)} × ${esc(c.label)}`).join("<br>")}</span>` : ""}</button>`).join("") || emptyState("check", "Every pilot is busy")}</div></div>
+    <div class="panel"><div class="panel-head"><div><h2>${tr("{0}Working on", icon("briefcase"))}</h2><p>${tr("Pilots working, travelling or holding, by job. Click one to list them.")}</p></div></div>
+      <div class="panel-body breakdown">${activities.map((a) => `<button type="button" data-activity="${esc(a.id)}" class="${roster.activity === a.id ? "on" : ""}"><span class="bd-label">${icon(jobIcon(a.id), { size: 18 })}<span>${esc(activityText(a.label))}</span></span><b>${num(a.count)}</b>${bar(a.count)}</button>`).join("") || emptyState("briefcase", tr("No pilot is working right now"))}</div></div>
+    <div class="panel"><div class="panel-head"><div><h2>${tr("{0}Why not working", icon("clock"))}</h2><p>${tr("Everyone else, by reason. Click one to list them.")}</p></div></div>
+      <div class="panel-body breakdown">${reasons.map((r) => `<button type="button" data-reason="${esc(r.id)}" class="${roster.reason === r.id ? "on" : ""}"><span class="bd-label">${icon(jobIcon(r.id), { size: 18 })}<span>${esc(activityText(r.label))}</span></span><b>${num(r.count)}</b>${bar(r.count)}${r.id === "cooldown" && cooldowns.length ? `<span class="sub">${cooldowns.slice(0, 4).map((c) => `${num(c.count)} × ${esc(activityText(c.label))}`).join("<br>")}</span>` : ""}</button>`).join("") || emptyState("check", tr("Every pilot is busy"))}</div></div>
   </div>`;
 }
 
@@ -125,13 +130,13 @@ function directorHtml(summary) {
   const director = activity.director || {};
   const failures = activity.addonFailures || [];
   const parts = [
-    cycle ? `<span>${icon("refresh", { size: 17 })}Pilot steps this cycle <b>${num(cycle.completedBots)} / ${num(cycle.expectedBots)}</b> · ${esc(duration(cycle.elapsedMs))}</span>` : `<span>${icon("refresh", { size: 17 })}Last cycle <b>${num(work.cycleCompletedBots)} / ${num(work.cycleExpectedBots)}</b> steps${work.lastCycleAt ? ` · ${esc(rel(work.lastCycleAt))}` : ""}</span>`,
-    work.nextCycleAt ? `<span>${icon("clock", { size: 17 })}Next cycle <b>${esc(rel(work.nextCycleAt))}</b></span>` : "",
-    `<span>${icon("sparkle", { size: 17 })}Director last pass <b>${num(director.assigned)}</b> started · <b>${num(director.failures)}</b> failed</span>`,
-    `<span>${icon("alert", { size: 17 })}Step failures <b>${num(work.addonFailedBots)}</b></span>`,
+    cycle ? `<span>${tr("{0}Pilot steps this cycle", icon("refresh", { size: 17 }))} <b>${num(cycle.completedBots)} / ${num(cycle.expectedBots)}</b> · ${esc(duration(cycle.elapsedMs))}</span>` : `<span>${tr("{0}Last cycle", icon("refresh", { size: 17 }))} <b>${num(work.cycleCompletedBots)} / ${num(work.cycleExpectedBots)}</b> ${tr("steps{0}", work.lastCycleAt ? ` · ${esc(rel(work.lastCycleAt))}` : "")}</span>`,
+    work.nextCycleAt ? `<span>${tr("{0}Next cycle", icon("clock", { size: 17 }))} <b>${esc(rel(work.nextCycleAt))}</b></span>` : "",
+    `<span>${tr("{0}Director last pass", icon("sparkle", { size: 17 }))} <b>${num(director.assigned)}</b> ${tr("started ·")} <b>${num(director.failures)}</b> ${tr("failed")}</span>`,
+    `<span>${tr("{0}Step failures", icon("alert", { size: 17 }))} <b>${num(work.addonFailedBots)}</b></span>`,
   ].filter(Boolean);
   return `<div class="panel strip">${parts.join("")}</div>
-    ${failures.length ? `<div class="panel"><div class="panel-head"><h2>${icon("alert")}Needs attention</h2></div><div class="panel-body">${failures.map((f) => `<div class="attention-row"><a href="#" class="link-strong" data-open-pilot="${f.characterID}">${esc(f.characterName)}</a>: ${esc(f.message)}</div>`).join("")}</div></div>` : ""}`;
+    ${failures.length ? `<div class="panel"><div class="panel-head"><h2>${tr("{0}Needs attention", icon("alert"))}</h2></div><div class="panel-body">${failures.map((f) => `<div class="attention-row"><a href="#" class="link-strong" data-open-pilot="${f.characterID}">${esc(f.characterName)}</a>: ${esc(serverMessage(f.message))}</div>`).join("")}</div></div>` : ""}`;
 }
 
 // One draw at a time; a filter click during a refresh runs right after it.
@@ -146,10 +151,10 @@ const draw = coalesce(async (reloadRoster) => {
   processes = nextProcesses;
   if (!$("act-roster")) return;
   $("act-head").innerHTML = headerHtml(summary) + noticesHtml(summary) + nowHtml(summary) + statsHtml(summary, ctxRef.store.trend);
-  $("act-bar").innerHTML = `<div class="panel-head"><div><h2>${icon("layers")}State of every pilot</h2><p>Click a state to filter the list below</p></div></div><div class="panel-body">${stateBar(activity.states || [], { selected: [...roster.states] })}</div>`;
-  $("act-charts").innerHTML = `<div class="chart-grid">${populationChart(samples)}${stackedChart(samples, "jobs", { title: "Jobs mix, last 24 hours", sub: "Pilots working, by job." })}</div>`;
+  $("act-bar").innerHTML = `<div class="panel-head"><div><h2>${tr("{0}State of every pilot", icon("layers"))}</h2><p>${tr("Click a state to filter the list below")}</p></div></div><div class="panel-body">${stateBar(activity.states || [], { selected: [...roster.states] })}</div>`;
+  $("act-charts").innerHTML = `<div class="chart-grid">${populationChart(samples)}${stackedChart(samples, "jobs", { title: tr("Jobs mix, last 24 hours"), sub: tr("Pilots working, by job.") })}</div>`;
   $("act-breakdown").innerHTML = breakdownHtml();
-  $("act-director").innerHTML = directorHtml(summary) + (prefs().developer ? devBlock("Raw activity data", { activity, summary: { roster: summary.roster, work: summary.work } }) : "");
+  $("act-director").innerHTML = directorHtml(summary) + (prefs().developer ? devBlock(tr("Raw activity data"), { activity, summary: { roster: summary.roster, work: summary.work } }) : "");
   const labels = {
     activity: (activity.activities || []).find((a) => a.id === roster.activity)?.label,
     reason: (activity.reasons || []).find((r) => r.id === roster.reason)?.label,

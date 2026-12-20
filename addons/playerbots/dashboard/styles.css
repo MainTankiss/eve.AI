@@ -1254,3 +1254,17 @@ svg.chart.bars rect { opacity: .9; }
   .industry-summary-part b { font-size: 12px; }
 }
 @media (prefers-reduced-motion: reduce) { .industry-tile, .industry-bar i, .industry-chev { transition: none !important; } }
+
+/* Keep the language switch available in both the sidebar and mobile layouts. */
+#language { white-space: nowrap; }
+:lang(zh-CN) .nav-label, :lang(zh-CN) .btn { letter-spacing: normal; }
+html[lang="zh-CN"] .btn, html[lang="zh-CN"] .nav-link { word-break: keep-all; }
+html[lang="zh-CN"] .g-content { line-height: 1.7; }
+@media (max-width: 680px) {
+  .topbar { flex-wrap: wrap; gap: 4px; padding: 4px 8px; }
+  .top-actions { flex-wrap: wrap; min-width: 0; }
+  .topbar-title { max-width: 100%; }
+  .chart-grid { grid-template-columns: minmax(0, 1fr); }
+  #settings-bar { bottom: 62px; }
+  #language { padding-inline: 6px; }
+}

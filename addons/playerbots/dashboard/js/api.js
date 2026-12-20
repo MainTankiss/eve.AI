@@ -1,21 +1,25 @@
+import { serverMessage } from "./server-messages.js";
+import { translator } from "./i18n.js";
+const tr = translator("api");
+
 // Same-origin JSON helpers for the dashboard's /api routes.
 
 // Plain-language text for the EveJS API's error codes.
 const ERROR_TEXT = {
-  PLAYERBOT_NOT_FOUND: "This character is not a playerbot, or it has been deleted.",
-  PLAYERBOT_CORPORATION_NOT_FOUND: "No bot corporation has this ID. It may have been emptied or dissolved.",
-  PLAYERBOT_OPERATION_NOT_FOUND: "This operation is no longer in the archive.",
-  PLAYERBOTS_ADDON_ROUTE_NOT_FOUND: "The EveJS server does not offer this dashboard feature yet. Rebuild and restart the server so it runs this version of the add-on's integration files.",
-  PLAYERBOTS_ADDON_UNAUTHORIZED: "EveJS refused the dashboard's API token. Check that the server and the add-on use the same EVEJS_PLAYER_BOTS_ADDON_TOKEN.",
-  PLAYERBOTS_ADDON_API_ERROR: "EveJS reported an internal error. Check the server log.",
-  PLAYERBOTS_DASHBOARD_BUSY: "EveJS did not answer within 30 seconds. The game server is busy; the dashboard keeps trying.",
-  PLAYERBOTS_DASHBOARD_REQUEST_EXPIRED: "EveJS was too busy to answer in time. The dashboard keeps trying.",
-  PLAYERBOT_SETTINGS_INVALID: "EveJS rejected these settings.",
+  PLAYERBOT_NOT_FOUND: tr("This character is not a playerbot, or it has been deleted."),
+  PLAYERBOT_CORPORATION_NOT_FOUND: tr("No bot corporation has this ID. It may have been emptied or dissolved."),
+  PLAYERBOT_OPERATION_NOT_FOUND: tr("This operation is no longer in the archive."),
+  PLAYERBOTS_ADDON_ROUTE_NOT_FOUND: tr("The EveJS server does not offer this dashboard feature yet. Rebuild and restart the server so it runs this version of the add-on's integration files."),
+  PLAYERBOTS_ADDON_UNAUTHORIZED: tr("EveJS refused the dashboard's API token. Check that the server and the add-on use the same EVEJS_PLAYER_BOTS_ADDON_TOKEN."),
+  PLAYERBOTS_ADDON_API_ERROR: tr("EveJS reported an internal error. Check the server log."),
+  PLAYERBOTS_DASHBOARD_BUSY: tr("EveJS did not answer within 30 seconds. The game server is busy; the dashboard keeps trying."),
+  PLAYERBOTS_DASHBOARD_REQUEST_EXPIRED: tr("EveJS was too busy to answer in time. The dashboard keeps trying."),
+  PLAYERBOT_SETTINGS_INVALID: tr("EveJS rejected these settings."),
 };
 
 export function errorText(code, fallback) {
   const text = String(code || "");
-  return ERROR_TEXT[text] || text || fallback;
+  return (Object.hasOwn(ERROR_TEXT, text) && ERROR_TEXT[text]) || serverMessage(text) || fallback;
 }
 
 // Throws an Error with a readable message, the HTTP status and the raw code.
@@ -35,7 +39,7 @@ async function fetchJSON(path) {
   if (!response.ok) {
     let code = "";
     try { code = (await response.json()).error || ""; } catch { /* keep generic */ }
-    const error = new Error(errorText(code, `Request failed (${response.status}).`));
+    const error = new Error(errorText(code, tr("Request failed ({0}).", response.status)));
     error.status = response.status;
     error.code = code;
     throw error;
@@ -53,7 +57,7 @@ export async function postJSON(path, body) {
   });
   const data = await response.json().catch(() => ({}));
   if (!response.ok) {
-    const error = new Error(data.message || errorText(data.error, `Request failed (${response.status}).`));
+    const error = new Error(serverMessage(data.message) || errorText(data.error, tr("Request failed ({0}).", response.status)));
     error.data = data;
     error.status = response.status;
     throw error;
@@ -73,7 +77,7 @@ export async function corpCommand(corporationID, action, args = {}) {
     last = await postJSON("/api/corp-command", { corporationID, action, args: { ...args, characterIDs: chunk } });
     sent += chunk.length;
   }
-  return { ...last, message: `${action === "recall" ? "Recall" : "Order"} sent for ${sent.toLocaleString("en-US")} pilot(s). ${last.message}` };
+  return { ...last, message: tr("{0} sent for {1} pilot(s). {2}", action === "recall" ? tr("Recall") : tr("Order"), sent.toLocaleString("en-US"), last.message) };
 }
 
 // Sends pilot orders in batches of 50, the server's per-request limit.
@@ -93,5 +97,5 @@ export async function botCommand(characterIDs, action, args = {}) {
     }
   }
   const ok = results.filter((row) => row.success).length;
-  return { ok, total: results.length, results, message: results.length === 1 ? (results[0].message || message) : `${ok} of ${results.length} pilot(s) accepted.` };
+  return { ok, total: results.length, results, message: results.length === 1 ? (results[0].message || message) : tr("{0} of {1} pilot(s) accepted.", ok, results.length) };
 }

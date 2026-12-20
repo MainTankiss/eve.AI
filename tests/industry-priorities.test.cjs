@@ -80,11 +80,11 @@ test("queue default order keeps priority order, and raw is untouched", async () 
 });
 
 test("plan.sold reads as Listed, not Sold, while still reading the sold payload field", () => {
-  assert.ok(view.includes('sectionPanel("sold", "list", "Listed"'), "section title is Listed");
-  assert.ok(view.includes("} listed</span>"), "rows say listed");
+  assert.ok(view.includes('sectionPanel("sold", "list", tr("Listed")'), "section title is Listed");
+  assert.ok(view.includes('tr("{0} listed", num(row.quantity))'), "rows say listed");
   assert.ok(view.includes("Nothing listed yet."), "empty text says listed");
   assert.ok(view.includes("industry.sold"), "the payload field is unchanged");
   assert.ok(!view.includes('"Sold"'), "no Sold section title");
   assert.ok(!view.includes("Nothing sold yet."), "no sold empty text");
-  assert.ok(!view.includes("} sold</span>"), "no sold row label");
+  assert.ok(!view.includes('tr("{0} sold"'), "no sold row label");
 });

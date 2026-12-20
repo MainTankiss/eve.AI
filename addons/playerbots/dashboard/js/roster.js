@@ -1,3 +1,9 @@
+import { enumText } from "./i18n.js";
+import { serverMessage } from "./server-messages.js";
+import { activityText } from "./i18n.js";
+import { translator, englishOnly } from "./i18n.js";
+const tr = translator("roster");
+
 // Pilot list shared by the Activity and Corporation pages: filters, state
 // chips, paging, optional row selection, and a click to open the pilot drawer.
 
@@ -56,9 +62,9 @@ async function exportRoster(roster, button) {
       { label: "Paused", value: (r) => (r.paused ? "yes" : "no") },
       { label: "Since", value: (r) => r.since },
     ], rows);
-    toast(`Downloaded ${num(rows.length)} pilot${rows.length === 1 ? "" : "s"} as CSV.`, "good");
+    toast(tr("Downloaded {0} pilot{1} as CSV.", num(rows.length), englishOnly(rows.length === 1 ? "" : "s")), "good");
   } catch (error) {
-    toast(`Could not export: ${error.message}`, "bad");
+    toast(tr("Could not export: {0}", error.message), "bad");
   } finally {
     button.disabled = false;
   }
@@ -90,9 +96,9 @@ export async function loadRoster(roster) {
 
 export function filterDescription(roster, labels = {}) {
   const parts = [];
-  if (roster.states.size) parts.push([...roster.states].map((s) => STATE_LABELS[s] || s).join(" or "));
-  if (roster.activity) parts.push(labels.activity || roster.activity);
-  if (roster.reason) parts.push(labels.reason || roster.reason);
+  if (roster.states.size) parts.push([...roster.states].map((s) => STATE_LABELS[s] || s).join((" " + tr("or") + " ")));
+  if (roster.activity) parts.push(activityText(labels.activity || roster.activity));
+  if (roster.reason) parts.push(activityText(labels.reason || roster.reason));
   if (roster.search) parts.push(`“${roster.search}”`);
   return parts.join(" · ");
 }
@@ -104,30 +110,30 @@ export function rosterHtml(roster, options = {}) {
   const filterText = filterDescription(roster, labels);
   return `
   <div class="panel-head">
-    <div><h2>${icon("users")}Pilots</h2><p>${num(roster.total)} ${filterText ? `matching ${esc(filterText)}` : "pilots"}</p></div>
+    <div><h2>${tr("{0}Pilots", icon("users"))}</h2><p>${num(roster.total)} ${filterText ? tr("matching {0}", esc(filterText)) : tr("pilots")}</p></div>
     <div class="toolbar">
-      <input class="field" type="search" data-roster="search" placeholder="Search name or ID" value="${esc(roster.search)}" aria-label="Search pilots by name or ID">
-      ${roster.lockedCorporation ? "" : `<select class="field" data-roster="corporation" aria-label="Corporation"><option value="">All corporations</option>${corporations.map((c) => `<option value="${c.corporationID}"${String(c.corporationID) === String(roster.corporationID) ? " selected" : ""}>${esc(c.corporationName)}</option>`).join("")}</select>`}
-      <select class="field" data-roster="specialty" aria-label="Specialty"><option value="">All specialties</option>${specialties.map((s) => `<option value="${esc(s)}"${s === roster.specialty ? " selected" : ""}>${esc(s)}</option>`).join("")}</select>
-      ${filterText || roster.specialty || (!roster.lockedCorporation && roster.corporationID) ? `<button class="btn small ghost" type="button" data-roster="clear">${icon("close", { size: 16 })}<span>Clear filters</span></button>` : ""}
-      <button class="btn small" type="button" data-roster="export" title="Download every pilot matching these filters">${icon("download", { size: 16 })}<span>CSV</span></button>
+      <input class="field" type="search" data-roster="search" placeholder="${tr("Search name or ID")}" value="${esc(roster.search)}" aria-label="${tr("Search pilots by name or ID")}">
+      ${roster.lockedCorporation ? "" : `<select class="field" data-roster="corporation" aria-label="${tr("Corporation")}"><option value="">${tr("All corporations")}</option>${corporations.map((c) => `<option value="${c.corporationID}"${String(c.corporationID) === String(roster.corporationID) ? " selected" : ""}>${esc(c.corporationName)}</option>`).join("")}</select>`}
+      <select class="field" data-roster="specialty" aria-label="${tr("Specialty")}"><option value="">${tr("All specialties")}</option>${specialties.map((s) => `<option value="${esc(s)}"${s === roster.specialty ? " selected" : ""}>${esc(enumText(s))}</option>`).join("")}</select>
+      ${filterText || roster.specialty || (!roster.lockedCorporation && roster.corporationID) ? `<button class="btn small ghost" type="button" data-roster="clear">${icon("close", { size: 16 })}<span>${tr("Clear filters")}</span></button>` : ""}
+      <button class="btn small" type="button" data-roster="export" title="${tr("Download every pilot matching these filters")}">${icon("download", { size: 16 })}<span>CSV</span></button>
     </div>
   </div>
   <div class="panel-body" style="padding-bottom:10px"><div class="chips">${STATE_ORDER.map((s) => `<button type="button" class="chip${roster.states.has(s) ? " on" : ""}" data-roster-state="${s}" aria-pressed="${roster.states.has(s)}"><span class="swatch bg-${s}"></span>${esc(STATE_LABELS[s])}</button>`).join("")}</div></div>
-  ${roster.selectable && roster.selected.size ? `<div class="selection"><strong>${num(roster.selected.size)} selected</strong>${selectionActions}<button class="btn small ghost" type="button" data-roster="unselect">${icon("close", { size: 16 })}<span>Clear selection</span></button></div>` : ""}
+  ${roster.selectable && roster.selected.size ? `<div class="selection"><strong>${tr("{0} selected", num(roster.selected.size))}</strong>${selectionActions}<button class="btn small ghost" type="button" data-roster="unselect">${icon("close", { size: 16 })}<span>${tr("Clear selection")}</span></button></div>` : ""}
   ${roster.error ? `<div class="notice error" style="margin:0 16px 10px">${icon("alert")}<div>${esc(roster.error)}</div></div>` : ""}
   <div class="table-wrap"><table>
-    <thead><tr>${roster.selectable ? `<th style="width:34px"><input type="checkbox" data-roster="all" ${allOnPage ? "checked" : ""} aria-label="Select all on this page"></th>` : ""}<th>Pilot</th><th>State</th><th>Doing</th><th>Where</th><th>Since</th></tr></thead>
+    <thead><tr>${roster.selectable ? `<th style="width:34px"><input type="checkbox" data-roster="all" ${allOnPage ? "checked" : ""} aria-label="${tr("Select all on this page")}"></th>` : ""}<th>${tr("Pilot")}</th><th>${tr("State")}</th><th>${tr("Doing")}</th><th>${tr("Where")}</th><th>${tr("Since")}</th></tr></thead>
     <tbody>${roster.rows.map((row) => `<tr class="clickable${roster.selected.has(row.characterID) ? " selected" : ""}" data-pilot="${row.characterID}">
-      ${roster.selectable ? `<td class="select-cell"><input type="checkbox" data-select="${row.characterID}" ${roster.selected.has(row.characterID) ? "checked" : ""} aria-label="Select ${esc(row.characterName)}"></td>` : ""}
+      ${roster.selectable ? `<td class="select-cell"><input type="checkbox" data-select="${row.characterID}" ${roster.selected.has(row.characterID) ? "checked" : ""} aria-label="${tr("Select {0}", esc(row.characterName))}"></td>` : ""}
       <td>${pilotCell(row)}</td>
       <td>${stateTag(row.state, row.stateLabel)}</td>
-      <td><strong>${esc(row.doing)}</strong>${row.reason ? `<span class="sub" title="${esc(row.reason)}">${esc(row.reason)}</span>` : ""}</td>
+      <td><strong>${esc(activityText(row.doing))}</strong>${row.reason ? `<span class="sub" title="${esc(activityText(serverMessage(row.reason)))}">${esc(activityText(serverMessage(row.reason)))}</span>` : ""}</td>
       <td>${esc(row.where)}${row.shipName ? `<span class="sub">${esc(row.shipName)}</span>` : ""}</td>
-      <td class="nowrap">${row.retryAt ? `retry ${when(row.retryAt)}` : when(row.since)}</td>
+      <td class="nowrap">${row.retryAt ? tr("retry {0}", when(row.retryAt)) : when(row.since)}</td>
     </tr>`).join("")}</tbody>
   </table></div>
-  ${roster.rows.length ? "" : emptyState(roster.error ? "alert" : "users", roster.error ? "Could not load pilots" : "No pilots match these filters", roster.error ? "" : filterText ? "Try clearing a filter." : "Pilots appear here once the roster is seeded.")}
+  ${roster.rows.length ? "" : emptyState(roster.error ? "alert" : "users", roster.error ? tr("Could not load pilots") : tr("No pilots match these filters"), roster.error ? "" : filterText ? tr("Try clearing a filter.") : tr("Pilots appear here once the roster is seeded."))}
   ${pager(roster.page, roster.pageSize, roster.total, "roster")}`;
 }
 

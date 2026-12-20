@@ -1,3 +1,7 @@
+import { installLanguage, restoreLanguageContext } from "./i18n.js";
+import { translator } from "./i18n.js";
+const tr = translator("app");
+
 // Dashboard shell: navigation, hash router, live updates, the summary every
 // page shares, search, keyboard shortcuts, notifications and the theme.
 
@@ -34,27 +38,27 @@ import { PAGE_TOPICS } from "./guide-content.js";
 
 const VIEWS = { freight, market, story, activity, corporations, industry, alliances, fleets, reputation, history, world, killmails, brain, economy, projects, director, performance, processes, settings, guide, "ship-roadmap": shipRoadmap };
 export const NAV = [
-  { view: "activity", label: "Activity", icon: "activity", key: "a", group: "Monitor" },
-  { view: "ship-roadmap", label: "Ship roadmap", icon: "ship", key: "m", group: "Monitor" },
-  { view: "world", label: "World", icon: "world", key: "w", group: "Monitor" },
-  { view: "killmails", label: "Killmails", icon: "target", key: "k", group: "Monitor" },
-  { view: "story", label: "Story", icon: "history", key: "y", group: "Monitor" },
-  { view: "history", label: "History", icon: "history", key: "h", group: "Monitor" },
-  { view: "brain", label: "Brain", icon: "brain", key: "b", group: "Monitor" },
-  { view: "freight", label: "Freight", icon: "cargo", key: "t", group: "Monitor" },
-  { view: "market", label: "Market", icon: "briefcase", key: "v", group: "Monitor" },
-  { view: "economy", label: "War economy", icon: "target", key: "e", group: "Monitor" },
-  { view: "director", label: "Director", icon: "briefcase", key: "d", group: "Monitor" },
-  { view: "performance", label: "Performance", icon: "performance", key: "p", group: "Monitor" },
-  { view: "processes", label: "Processes", icon: "cpu", key: "o", group: "Monitor" },
-  { view: "corporations", label: "Corporations", icon: "corporations", key: "c", group: "Manage" },
-  { view: "industry", label: "Industry", icon: "briefcase", key: "i", group: "Manage" },
-  { view: "alliances", label: "Alliances", icon: "flag", key: "n", group: "Manage" },
-  { view: "projects", label: "Projects", icon: "list", key: "j", group: "Manage" },
-  { view: "fleets", label: "Fleets", icon: "fleet", key: "f", group: "Manage" },
-  { view: "reputation", label: "Reputation", icon: "shield", key: "r", group: "Manage" },
-  { view: "settings", label: "Settings", icon: "settings", key: "s", group: "Manage" },
-  { view: "guide", label: "Guide", icon: "guide", key: "g", group: "Help" },
+  { view: "activity", label: tr("Activity"), icon: "activity", key: "a", group: tr("Monitor") },
+  { view: "ship-roadmap", label: tr("Ship roadmap"), icon: "ship", key: "m", group: tr("Monitor") },
+  { view: "world", label: tr("World"), icon: "world", key: "w", group: tr("Monitor") },
+  { view: "killmails", label: tr("Killmails"), icon: "target", key: "k", group: tr("Monitor") },
+  { view: "story", label: tr("Story"), icon: "history", key: "y", group: tr("Monitor") },
+  { view: "history", label: tr("History"), icon: "history", key: "h", group: tr("Monitor") },
+  { view: "brain", label: "Brain", icon: "brain", key: "b", group: tr("Monitor") },
+  { view: "freight", label: tr("Freight"), icon: "cargo", key: "t", group: tr("Monitor") },
+  { view: "market", label: tr("Market"), icon: "briefcase", key: "v", group: tr("Monitor") },
+  { view: "economy", label: tr("War economy"), icon: "target", key: "e", group: tr("Monitor") },
+  { view: "director", label: tr("Director"), icon: "briefcase", key: "d", group: tr("Monitor") },
+  { view: "performance", label: tr("Performance"), icon: "performance", key: "p", group: tr("Monitor") },
+  { view: "processes", label: tr("Processes"), icon: "cpu", key: "o", group: tr("Monitor") },
+  { view: "corporations", label: tr("Corporations"), icon: "corporations", key: "c", group: tr("Manage") },
+  { view: "industry", label: tr("Industry"), icon: "briefcase", key: "i", group: tr("Manage") },
+  { view: "alliances", label: tr("Alliances"), icon: "flag", key: "n", group: tr("Manage") },
+  { view: "projects", label: tr("Projects"), icon: "list", key: "j", group: tr("Manage") },
+  { view: "fleets", label: tr("Fleets"), icon: "fleet", key: "f", group: tr("Manage") },
+  { view: "reputation", label: tr("Reputation"), icon: "shield", key: "r", group: tr("Manage") },
+  { view: "settings", label: tr("Settings"), icon: "settings", key: "s", group: tr("Manage") },
+  { view: "guide", label: tr("Guide"), icon: "guide", key: "g", group: tr("Help") },
 ];
 const TITLES = Object.fromEntries(NAV.map((item) => [item.view, item.label]));
 // Old hashes from earlier dashboards keep working.
@@ -84,7 +88,7 @@ export function setCrumbs(parts) {
     ? `<strong>${esc(part.label)}</strong>`
     : `<a href="${esc(part.href)}">${esc(part.label)}</a><span class="sep">${icon("chevron-right", { size: 16 })}</span>`).join("");
   const last = parts[parts.length - 1];
-  document.title = last && last.label !== "Activity" ? `${last.label} · Playerbots` : "EveJS Playerbots";
+  document.title = last && last.label !== tr("Activity") ? `${last.label} · Playerbots` : "EveJS Playerbots";
 }
 
 function recordTrend(summary) {
@@ -121,9 +125,9 @@ function setConnection(ok, text, detail = "") {
 
 function uptimeText(seconds) {
   const s = Number(seconds) || 0;
-  if (s >= 86400) return `${Math.floor(s / 86400)}d ${Math.floor((s % 86400) / 3600)}h`;
-  if (s >= 3600) return `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m`;
-  return `${Math.floor(s / 60)}m`;
+  if (s >= 86400) return tr("{0}d {1}h", Math.floor(s / 86400), Math.floor((s % 86400) / 3600));
+  if (s >= 3600) return tr("{0}h {1}m", Math.floor(s / 3600), Math.floor((s % 3600) / 60));
+  return tr("{0}m", Math.floor(s / 60));
 }
 
 // Corporation logos change only when someone uploads one (which reloads them
@@ -141,14 +145,14 @@ function showHiringBanner(summary) {
   const button = $("override");
   const overridden = Boolean(summary && summary.playerOverride);
   if (button) {
-    button.textContent = overridden ? "Override ON: resume bots" : "Override";
+    button.textContent = overridden ? tr("Override ON: resume bots") : tr("Override");
     button.classList.toggle("danger", overridden);
     button.dataset.on = overridden ? "1" : "";
     if (!button.dataset.bound) {
       button.dataset.bound = "1";
       button.addEventListener("click", async () => {
         const turnOn = button.dataset.on !== "1";
-        if (turnOn && !window.confirm("Stop ALL bot work now so players can log in? Bots stay where they are until you press Override again.")) return;
+        if (turnOn && !window.confirm(tr("Stop ALL bot work now so players can log in? Bots stay where they are until you press Override again."))) return;
         button.disabled = true;
         try {
           const response = await fetch("/api/settings", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ playerOverride: turnOn }) });
@@ -161,14 +165,14 @@ function showHiringBanner(summary) {
   }
   if (overridden) {
     banner.classList.remove("hidden");
-    banner.textContent = "Player override is ON: all bot work is stopped so players can log in and play. Press Override again to let the bots resume.";
+    banner.textContent = tr("Player override is ON: all bot work is stopped so players can log in and play. Press Override again to let the bots resume.");
     return;
   }
   const hiring = summary && summary.hiring;
   if (!hiring || !hiring.seeding) { banner.classList.add("hidden"); return; }
   const run = hiring.run || {};
   banner.classList.remove("hidden");
-  banner.textContent = `Recruitment is under way: ${Number(run.hired || 0).toLocaleString("en-US")} of ${Number(run.ordered || 0).toLocaleString("en-US")} new pilots have joined ${Number(run.corporations || 0).toLocaleString("en-US")} corporation(s). All bots are paused until it is done: no new jobs or trips start.`;
+  banner.textContent = tr("Recruitment is under way: {0} of {1} new pilots have joined {2} corporation(s). All bots are paused until it is done: no new jobs or trips start.", Number(run.hired || 0).toLocaleString("en-US"), Number(run.ordered || 0).toLocaleString("en-US"), Number(run.corporations || 0).toLocaleString("en-US"));
 }
 
 export function loadSummary(force = false) {
@@ -190,15 +194,15 @@ export function loadSummary(force = false) {
       store.summaryAt = startedAt;
       showHiringBanner(store.summary);
       recordTrend(summary);
-      setConnection(true, "Connected to EveJS", `Server up ${uptimeText(summary.process?.uptimeSeconds)}`);
-      $("updated-at").textContent = `Updated ${new Date(summary.generatedAt).toLocaleTimeString()}`;
+      setConnection(true, tr("Connected to EveJS"), tr("Server up {0}", uptimeText(summary.process?.uptimeSeconds)));
+      $("updated-at").textContent = tr("Updated {0}", new Date(summary.generatedAt).toLocaleTimeString());
       void renderRail(railContext());
     } catch (error) {
       const busy = error.status === 503;
-      setConnection(false, busy ? "EveJS is busy" : "EveJS unreachable", busy ? "Showing the last data" : "Retrying…");
+      setConnection(false, busy ? tr("EveJS is busy") : tr("EveJS unreachable"), busy ? tr("Showing the last data") : tr("Retrying…"));
       $("updated-at").textContent = store.summary
-        ? `Last update ${new Date(store.summary.generatedAt).toLocaleTimeString()}; ${error.message}`
-        : `Last try failed: ${error.message}`;
+        ? tr("Last update {0}; {1}", new Date(store.summary.generatedAt).toLocaleTimeString(), error.message)
+        : tr("Last try failed: {0}", error.message);
       if (!store.summary) throw error;
     } finally {
       summaryRequest = null;
@@ -224,7 +228,7 @@ function drawNav() {
   $("navigation").innerHTML = NAV.map((item) => {
     const head = item.group !== group ? `<div class="nav-group">${esc(item.group)}</div>` : "";
     group = item.group;
-    return `${head}<a class="nav-link" href="#${item.view}" data-view="${item.view}" title="${esc(item.label)} (G then ${item.key.toUpperCase()})">${icon(item.icon, { size: 18 })}<span>${esc(item.label)}</span><kbd>G ${item.key.toUpperCase()}</kbd></a>`;
+    return `${head}<a class="nav-link" href="#${item.view}" data-view="${item.view}" title="${tr("{0} (G then {1})", esc(item.label), item.key.toUpperCase())}">${icon(item.icon, { size: 18 })}<span>${esc(item.label)}</span><kbd>G ${item.key.toUpperCase()}</kbd></a>`;
   }).join("");
   $("search-icon").innerHTML = icon("search", { size: 16 });
   $("refresh").innerHTML = icon("refresh", { size: 18 });
@@ -270,11 +274,11 @@ async function show(force = false) {
     // A missing pilot, corporation or operation will not appear by retrying.
     if (error.status === 404) {
       $("view").querySelector(".refresh-failed")?.remove();
-      const back = route.param ? ` <a href="#${esc(route.view)}">Back to ${esc(TITLES[route.view])}</a>` : "";
+      const back = route.param ? ` <a href="#${esc(route.view)}">${tr("Back to {0}", esc(TITLES[route.view]))}</a>` : "";
       $("view").innerHTML = `<div class="notice error load-failed">${icon("alert")}<div>${esc(error.message)}${back}</div></div>`;
       return;
     }
-    const message = `${error.message || String(error)} Retrying every ${prefs().refreshSeconds} seconds.`;
+    const message = tr("{0} Retrying every {1} seconds.", error.message || String(error), prefs().refreshSeconds);
     // A failed background refresh keeps the page the operator is looking at.
     if (!fresh && $("view").children.length && !$("view").querySelector(".load-failed")) {
       let banner = $("view").querySelector(".refresh-failed");
@@ -284,7 +288,7 @@ async function show(force = false) {
         $("view").prepend(banner);
       }
       banner.innerHTML = `${icon("alert")}<div></div>`;
-      banner.querySelector("div").textContent = `Could not refresh: ${message}`;
+      banner.querySelector("div").textContent = tr("Could not refresh: {0}", message);
       return;
     }
     $("view").innerHTML = `<div class="notice error load-failed">${icon("alert")}<div>${esc(message)}</div></div>`;
@@ -338,21 +342,21 @@ function scheduleRefresh() {
 function drawLiveControl() {
   const p = prefs();
   const down = $("connection-dot").classList.contains("down");
-  $("live-control").innerHTML = `<button class="live-toggle" id="live-toggle" type="button" aria-haspopup="menu" title="Live updates (L to pause)">
-    <span class="live-dot${p.refreshPaused ? " paused" : down ? " down" : ""}"></span><span class="live-text">${p.refreshPaused ? "Paused" : `Live · ${p.refreshSeconds}s`}</span>${icon("chevron-down", { size: 14 })}</button>`;
+  $("live-control").innerHTML = `<button class="live-toggle" id="live-toggle" type="button" aria-haspopup="menu" title="${tr("Live updates (L to pause)")}">
+    <span class="live-dot${p.refreshPaused ? " paused" : down ? " down" : ""}"></span><span class="live-text">${p.refreshPaused ? tr("Paused") : tr("Live · {0}s", p.refreshSeconds)}</span>${icon("chevron-down", { size: 14 })}</button>`;
   $("live-toggle").onclick = (event) => openLiveMenu(event.currentTarget);
 }
 
 function toggleLive() {
   setPref("refreshPaused", !prefs().refreshPaused);
-  toast(prefs().refreshPaused ? "Live updates paused. Pages stay as they are until you refresh." : "Live updates on.");
+  toast(prefs().refreshPaused ? tr("Live updates paused. Pages stay as they are until you refresh.") : tr("Live updates on."));
 }
 
 function openLiveMenu(anchor) {
   const p = prefs();
-  openPopover(anchor, `<h3>Live updates</h3>
-    <button class="menu-row" type="button" data-live="toggle">${icon(p.refreshPaused ? "play" : "pause")}<span>${p.refreshPaused ? "Resume live updates" : "Pause live updates"}</span><kbd style="margin-left:auto">L</kbd></button>
-    ${REFRESH_CHOICES.map((seconds) => `<button class="menu-row${seconds === p.refreshSeconds ? " on" : ""}" type="button" data-live="${seconds}">${icon("clock")}<span>Every ${seconds} seconds</span>${seconds === p.refreshSeconds ? `<span class="check-mark">${icon("check")}</span>` : ""}</button>`).join("")}`,
+  openPopover(anchor, `<h3>${tr("Live updates")}</h3>
+    <button class="menu-row" type="button" data-live="toggle">${icon(p.refreshPaused ? "play" : "pause")}<span>${p.refreshPaused ? tr("Resume live updates") : tr("Pause live updates")}</span><kbd style="margin-left:auto">L</kbd></button>
+    ${REFRESH_CHOICES.map((seconds) => `<button class="menu-row${seconds === p.refreshSeconds ? " on" : ""}" type="button" data-live="${seconds}">${icon("clock")}<span>${tr("Every {0} seconds", seconds)}</span>${seconds === p.refreshSeconds ? `<span class="check-mark">${icon("check")}</span>` : ""}</button>`).join("")}`,
   (event) => {
     const row = event.target.closest("[data-live]");
     if (!row) return false;
@@ -406,7 +410,7 @@ function drawNotificationBadge() {
 function openNotifications() {
   seenNotifications = notifications.length;
   drawNotificationBadge();
-  openPopover($("notifications"), `<h3>This visit</h3>${notifications.map((note) => `<div class="note-row ${esc(note.kind)}">${icon(note.kind === "bad" ? "alert" : note.kind === "good" ? "check" : "info", { size: 18 })}<div>${esc(note.message)}<small>${esc(rel(note.at))}</small></div></div>`).join("") || `<div class="popover-empty">Orders you give and the server's answers appear here.</div>`}`, () => false);
+  openPopover($("notifications"), `<h3>${tr("This visit")}</h3>${notifications.map((note) => `<div class="note-row ${esc(note.kind)}">${icon(note.kind === "bad" ? "alert" : note.kind === "good" ? "check" : "info", { size: 18 })}<div>${esc(note.message)}<small>${esc(rel(note.at))}</small></div></div>`).join("") || `<div class="popover-empty">${tr("Orders you give and the server's answers appear here.")}</div>`}`, () => false);
 }
 
 // ------------------------------------------------------------------- theme
@@ -427,7 +431,7 @@ function drawThemeButton() {
   const dark = effectiveTheme() === "dark";
   const button = $("theme-toggle");
   button.innerHTML = icon(dark ? "sun" : "moon", { size: 16 });
-  button.title = dark ? "Switch to white mode (T)" : "Switch to black mode (T)";
+  button.title = dark ? tr("Switch to white mode (T)") : tr("Switch to black mode (T)");
   button.setAttribute("aria-label", button.title);
 }
 
@@ -442,21 +446,21 @@ function toggleTheme() {
 // --------------------------------------------------------------- shortcuts
 
 const SHORTCUTS = [
-  [["Ctrl", "K"], "Search pilots, corporations, pages and commands"],
-  [["/"], "Search"],
-  ...NAV.map((item) => [["G", item.key.toUpperCase()], `Go to ${item.label}`]),
-  [["R"], "Refresh now"],
-  [["L"], "Pause or resume live updates"],
-  [["T"], "Black or white mode"],
-  [["W"], "Show or hide the watch panel"],
-  [["?"], "Show these shortcuts"],
-  [["Esc"], "Close a panel, dialog or search"],
+  [["Ctrl", "K"], tr("Search pilots, corporations, pages and commands")],
+  [["/"], tr("Search")],
+  ...NAV.map((item) => [["G", item.key.toUpperCase()], tr("Go to {0}", item.label)]),
+  [["R"], tr("Refresh now")],
+  [["L"], tr("Pause or resume live updates")],
+  [["T"], tr("Black or white mode")],
+  [["W"], tr("Show or hide the watch panel")],
+  [["?"], tr("Show these shortcuts")],
+  [["Esc"], tr("Close a panel, dialog or search")],
 ];
 
 function showShortcuts() {
   const dialog = $("dialog");
   dialog.className = "narrow";
-  dialog.innerHTML = `<div class="dialog-head"><h2>Keyboard shortcuts</h2><button type="button" aria-label="Close" data-close>${icon("close")}</button></div>
+  dialog.innerHTML = `<div class="dialog-head"><h2>${tr("Keyboard shortcuts")}</h2><button type="button" aria-label="${tr("Close")}" data-close>${icon("close")}</button></div>
     <div class="shortcut-list">${SHORTCUTS.map(([keys, label]) => `<div><span>${esc(label)}</span><span>${keys.map((key) => `<kbd>${esc(key)}</kbd>`).join("")}</span></div>`).join("")}</div>`;
   dialog.onclick = (event) => { if (event.target.closest("[data-close]")) dialog.close(); };
   dialog.oncancel = null;
@@ -523,6 +527,7 @@ function applyDeveloper() {
 }
 
 function start() {
+  installLanguage(toast);
   installChartHover();
   applyTheme();
   applyDeveloper();
@@ -581,9 +586,9 @@ function start() {
   });
   scheduleRefresh();
   setInterval(() => {
-    if (store.summary) $("updated-at").title = `Generated ${rel(store.summary.generatedAt)}`;
+    if (store.summary) $("updated-at").title = tr("Generated {0}", rel(store.summary.generatedAt));
   }, 5_000);
-  void show(true);
+  void show(true).then(restoreLanguageContext);
 }
 
 start();
