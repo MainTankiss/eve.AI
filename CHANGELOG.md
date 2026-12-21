@@ -23,6 +23,20 @@ the Windows launcher package adds a fourth number for its own releases.
 - Switch between English and Simplified Chinese in the dashboard. English remains the default. The browser remembers the selection when storage is available.
 - Translated the built-in guide, controls and known status messages. Game names, chat, commands and CSV exports retain their original values.
 
+## Unreleased: fix right-click Pilot menu after `/bots fleet add` (issue #62)
+
+- `initFleet` (fleetRuntime.js:1275) no longer applies session fleet state with `wingid: null, squadid: null` to the fleet leader; it now resolves the default placement via `getFirstWingAndSquad(fleet)` so the leader is seated in a valid wing/squad just like members invited through the normal right-click path. This prevents the client-side Pilot context menus from breaking after the `/bots fleet add <name>` chat command created a fleet.
+- The leader's fleet member record gets the same wing/squad as its session, so reconnect and `getSessionFleetState` agree. A fleet without wings or squads keeps the old -1/null placement.
+- Root cause is unconfirmed: there was no live client test, and it is not yet shown that `/bots fleet add` reaches `initFleet`.
+- Covered by `tests/fleet-init-session-state.test.cjs`, which calls the real `initFleet` from the EVEJS_ROOT tree.
+- `integration/manifest.json` checksums must be regenerated with build-addon-package.py for the changed runtime file.
+
+## Unreleased: fleet invite fails for online managed bots (issue #65)
+
+- `integration/server/server/src/services/fleets/fleetObjectHandlerService.js` (new overlay): `Handle_Invite` previously rejected the invite with `FleetCandidateOffline` whenever the target character was missing from the live session registry, even when the character was a managed playerbot. The fix relaxes the guard: before throwing `FleetCandidateOffline`, it checks `playerBotRuntime.listBots()` and accepts the invite if the target is a managed bot, falling back to the session-registry rejection only when the invitee is neither in the registry nor a managed bot.
+- Covered by new `tests/fleet-invite-offline-guard.test.cjs` (managed bot missing from session registry → invite proceeds; unknown character missing from registry → invite rejected; character present in session registry → invite proceeds).
+- Refreshed `integration/manifest.json` checksums for the new overlay file.
+
 ## Unreleased: clean-tree test environment fixes
 
 - `addons/playerbots/dashboard/package.json` (new): declares `"type": "module"` so dashboard sources parse as ESM even when a CommonJS `package.json` exists in an ancestor directory — the dashboard tests were failing with syntax errors under such trees.
