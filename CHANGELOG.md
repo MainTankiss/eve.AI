@@ -3,6 +3,14 @@
 Newest first. The Docker add-on keeps the upstream version number (0.2.152);
 the Windows launcher package adds a fourth number for its own releases.
 
+## Unreleased: fix right-click Pilot menu after `/bots fleet add` (issue #62)
+
+- `initFleet` (fleetRuntime.js:1275) no longer applies session fleet state with `wingid: null, squadid: null` to the fleet leader; it now resolves the default placement via `getFirstWingAndSquad(fleet)` so the leader is seated in a valid wing/squad just like members invited through the normal right-click path. This prevents the client-side Pilot context menus from breaking after the `/bots fleet add <name>` chat command created a fleet.
+- The leader's fleet member record gets the same wing/squad as its session, so reconnect and `getSessionFleetState` agree. A fleet without wings or squads keeps the old -1/null placement.
+- Root cause is unconfirmed: there was no live client test, and it is not yet shown that `/bots fleet add` reaches `initFleet`.
+- Covered by `tests/fleet-init-session-state.test.cjs`, which calls the real `initFleet` from the EVEJS_ROOT tree.
+- Refreshed the `integration/manifest.json` checksums for `fleetRuntime.js`.
+
 ## Unreleased: fleet invite fails for online managed bots (issue #65)
 
 - `integration/server/server/src/services/fleets/fleetObjectHandlerService.js` (new overlay): `Handle_Invite` previously rejected the invite with `FleetCandidateOffline` whenever the target character was missing from the live session registry, even when the character was a managed playerbot. The fix relaxes the guard: before throwing `FleetCandidateOffline`, it checks `playerBotRuntime.listBots()` and accepts the invite if the target is a managed bot, falling back to the session-registry rejection only when the invitee is neither in the registry nor a managed bot.

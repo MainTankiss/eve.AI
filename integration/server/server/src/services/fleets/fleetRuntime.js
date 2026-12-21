@@ -1256,12 +1256,21 @@ function initFleet(session, fleetID, options = {}) {
     throwWrappedUserError("FleetError");
   }
 
+  // Seat the leader in the fleet's default wing/squad when it has one, in the
+  // member record and the session alike, so both stay in agreement.
+  const defaultPlacement = getFirstWingAndSquad(fleet);
+  const leaderWingID = defaultPlacement && defaultPlacement.wingID > 0 ? defaultPlacement.wingID : -1;
+  const leaderSquadID = leaderWingID > 0 && defaultPlacement.squadID > 0 ? defaultPlacement.squadID : -1;
   const member = buildMemberSnapshot(characterID, session, {
     role: FLEET.FLEET_ROLE_LEADER,
     job: FLEET.FLEET_JOB_CREATOR,
+    wingID: leaderWingID,
+    squadID: leaderSquadID,
     memberOptOuts: buildMemberOptOuts(),
     shipTypeID: options.shipTypeID ?? getSessionShipTypeID(session),
   });
+  member.wingID = leaderWingID;
+  member.squadID = leaderSquadID;
   fleet.members.set(characterID, member);
   runtimeState.characterToFleet.set(characterID, fleet.fleetID);
   require("../ship/safeLogoffRuntime").handleFleetJoined(session);
@@ -1275,8 +1284,8 @@ function initFleet(session, fleetID, options = {}) {
   applySessionFleetState(session, {
     fleetid: fleet.fleetID,
     fleetrole: FLEET.FLEET_ROLE_LEADER,
-    wingid: null,
-    squadid: null,
+    wingid: member.wingID > 0 ? member.wingID : null,
+    squadid: member.squadID > 0 ? member.squadID : null,
   });
   updateCompositionCache(fleet);
 

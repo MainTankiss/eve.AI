@@ -487,8 +487,8 @@
     },
     "server/src/services/fleets/fleetRuntime.js": {
       "baseSha256": "ba51d3e7513477c93659e67b8584d855c7115c45b7571131395e070a02b61bd4",
-      "sourceSha256": "9e6e8ad051e903f0dd9819d241f4981d23975657755c7b81159f13612b6018f4",
-      "overlaySha256": "9e6e8ad051e903f0dd9819d241f4981d23975657755c7b81159f13612b6018f4",
+      "sourceSha256": "c75dc28205c11dd7cd35e7885ed2aa0bd94c51fca28f2123970e037ad6303807",
+      "overlaySha256": "c75dc28205c11dd7cd35e7885ed2aa0bd94c51fca28f2123970e037ad6303807",
       "subsystem": "fleets"
     },
     "server/src/services/inventory/itemStore.js": {
