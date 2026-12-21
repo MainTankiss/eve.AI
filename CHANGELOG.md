@@ -13,6 +13,10 @@ the Windows launcher package adds a fourth number for its own releases.
 - **tick.js:** buffered space updates; one pass per frame instead of per bot.
 - **playerBotUnitBasePrice.js (new):** unit price catalog for fast supply lookups without full market scans.
 - Refreshed `integration/manifest.json` checksums for all changed files plus the new catalog. Suite: 915 tests, 902 pass, 11 fail (environmental: missing `node_modules/picocolors` in the clean tree), 2 skipped.
+## Unreleased: dashboard language selection
+
+- Switch between English and Simplified Chinese in the dashboard. English remains the default. The browser remembers the selection when storage is available.
+- Translated the built-in guide, controls and known status messages. Game names, chat, commands and CSV exports retain their original values.
 
 ## Unreleased: clean-tree test environment fixes
 

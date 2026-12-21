@@ -1,3 +1,7 @@
+import { enumText } from "./i18n.js";
+import { translator, englishOnly } from "./i18n.js";
+const tr = translator("view-market");
+
 // Market: an overview (recent traded volume and value, items traded with
 // no bot sell order open, the oldest unfilled buy orders), open buy and
 // sell orders and completed wallet trades for the bot pilots and their
@@ -10,7 +14,7 @@
 import { getJSON } from "./api.js";
 import { $, coalesce, corpLogo, emptyState, esc, icon, num, pageHead, pager, skeleton, stat, when } from "./ui.js";
 
-const tabs = { overview: "Overview", buy: "Buy orders", sell: "Sell orders", trades: "Trade history", commodities: "Commodities" };
+const tabs = { overview: tr("Overview"), buy: tr("Buy orders"), sell: tr("Sell orders"), trades: tr("Trade history"), commodities: tr("Commodities") };
 const pageSize = 30;
 const overviewSize = 10;
 const state = {
@@ -22,14 +26,14 @@ const money = new Intl.NumberFormat("en-US", { minimumFractionDigits: 2, maximum
 const moneyCell = (value) => `${money.format(Number(value) || 0)} ISK`;
 const hasFilters = () => Boolean(state.search || state.station || state.corporation || state.item);
 const hasCommodityFilters = () => Boolean(state.commoditySearch || state.commodityCategory || state.commodityNoOrders);
-const industryLink = (label = "Industry") => `<a href="#industry">${esc(label)}</a>`;
+const industryLink = (label = tr("Industry")) => `<a href="#industry">${esc(label)}</a>`;
 // Where a commodity's "Back" link returns to: the tab it was opened from,
 // so the browser's search and page survive the round trip.
 const backView = () => ["sell", "trades", "overview", "commodities"].includes(state.view) ? state.view : "buy";
 const plainDate = (value) => { const at = Date.parse(value || ""); return Number.isFinite(at) ? new Date(at).toLocaleString() : ""; };
 
 function tabsNav(view) {
-  return `<nav class="tabs" aria-label="Market views">${Object.entries(tabs).map(([key, label]) =>
+  return `<nav class="tabs" aria-label="${tr("Market views")}">${Object.entries(tabs).map(([key, label]) =>
     `<a href="#market${key === "buy" ? "" : `/${key}`}"${key === view ? ' class="active" aria-current="page"' : ""}>${label}</a>`).join("")}</nav>`;
 }
 
@@ -39,14 +43,14 @@ function partyCell(party) {
   let logo = "";
   if (party.kind === "corporation") {
     logo = corpLogo(party.id, 14, "corp-logo inline");
-    if (party.pilotName) parts.push(`via ${party.pilotName}`);
-    parts.push("Corporation wallet");
+    if (party.pilotName) parts.push(tr("via {0}", party.pilotName));
+    parts.push(tr("Corporation wallet"));
   } else {
     logo = corpLogo(party.corporationID, 14, "corp-logo inline");
     if (party.corporationName) parts.push(`${party.corporationTicker ? `[${party.corporationTicker}] ` : ""}${party.corporationName}`);
-    parts.push("Pilot");
+    parts.push(tr("Pilot"));
   }
-  if (party.bot) parts.push("Bot");
+  if (party.bot) parts.push(tr("Bot"));
   return `<strong>${esc(party.name)}</strong><span class="sub">${logo}${esc(parts.filter(Boolean).join(" · "))}</span>`;
 }
 
@@ -57,9 +61,9 @@ function itemCell(row) {
 function tradesTable(rows) {
   return `<div class="table-wrap"><table>
     <thead><tr>
-      <th scope="col">Traded</th><th scope="col">Item</th><th scope="col">Station</th>
-      <th scope="col">Buyer</th><th scope="col">Seller</th>
-      <th scope="col" class="num">Quantity</th><th scope="col" class="num">Unit price</th><th scope="col" class="num">Total</th>
+      <th scope="col">${tr("Traded")}</th><th scope="col">${tr("Item")}</th><th scope="col">${tr("Station")}</th>
+      <th scope="col">${tr("Buyer")}</th><th scope="col">${tr("Seller")}</th>
+      <th scope="col" class="num">${tr("Quantity")}</th><th scope="col" class="num">${tr("Unit price")}</th><th scope="col" class="num">${tr("Total")}</th>
     </tr></thead>
     <tbody>${rows.map((row) => `<tr>
       <td class="nowrap">${when(row.time) || "—"}</td>
@@ -77,16 +81,16 @@ function tradesTable(rows) {
 function ordersTable(rows) {
   return `<div class="table-wrap"><table>
     <thead><tr>
-      <th scope="col">Listed</th><th scope="col">Item</th><th scope="col">Station</th>
-      <th scope="col">Placed by</th>
-      <th scope="col" class="num">Remaining</th><th scope="col" class="num">Unit price</th>
+      <th scope="col">${tr("Listed")}</th><th scope="col">${tr("Item")}</th><th scope="col">${tr("Station")}</th>
+      <th scope="col">${tr("Placed by")}</th>
+      <th scope="col" class="num">${tr("Remaining")}</th><th scope="col" class="num">${tr("Unit price")}</th>
     </tr></thead>
     <tbody>${rows.map((row) => `<tr>
       <td class="nowrap">${when(row.time) || "—"}</td>
       <td>${itemCell(row)}</td>
       <td>${esc(row.station)}</td>
       <td>${partyCell(row.owner)}</td>
-      <td class="num nowrap">${num(row.quantity)}${row.enteredQuantity > row.quantity ? `<span class="sub">of ${num(row.enteredQuantity)} listed</span>` : ""}</td>
+      <td class="num nowrap">${num(row.quantity)}${row.enteredQuantity > row.quantity ? `<span class="sub">${tr("of {0} listed", num(row.enteredQuantity))}</span>` : ""}</td>
       <td class="num nowrap">${moneyCell(row.price)}</td>
     </tr>`).join("")}</tbody>
   </table></div>`;
@@ -96,13 +100,13 @@ function coverageLine(data) {
   const at = data.generatedAt ? new Date(data.generatedAt).toLocaleString() : "";
   if (data.view === "trades" && data.history) {
     const history = data.history;
-    const span = `${new Date(history.from).toLocaleDateString()} to ${new Date(history.to).toLocaleDateString()}`;
+    const span = tr("{0} to {1}", new Date(history.from).toLocaleDateString(), new Date(history.to).toLocaleDateString());
     const seen = history.earliestAt
-      ? `oldest trade shown ${new Date(history.earliestAt).toLocaleString()}`
-      : "no trades in this period";
-    return `<p class="muted panel-body">${esc(data.coverage?.scope || "Wallet trades")} · last ${num(history.windowDays)} days (${esc(span)}; ${esc(seen)}) · generated ${esc(at)}</p>`;
+      ? tr("oldest trade shown {0}", new Date(history.earliestAt).toLocaleString())
+      : tr("no trades in this period");
+    return `<p class="muted panel-body">${tr("{0} · last {1} days ({2}; {3}) · generated {4}", esc(data.coverage?.scope || tr("Wallet trades")), num(history.windowDays), esc(span), esc(seen), esc(at))}</p>`;
   }
-  return `<p class="muted panel-body">${esc(data.coverage?.scope || "Open orders")} · generated ${esc(at)}</p>`;
+  return `<p class="muted panel-body">${tr("{0} · generated {1}", esc(data.coverage?.scope || tr("Open orders")), esc(at))}</p>`;
 }
 
 function setFacetOptions(select, facets, current, allLabel) {
@@ -134,16 +138,16 @@ const draw = coalesce(async () => {
     state.page = Math.floor((Number(data.offset) || 0) / pageSize);
     const form = $("market-search");
     if (form) {
-      setFacetOptions(form.elements.station, data.facets?.stations, state.station, "All stations");
-      setFacetOptions(form.elements.corporation, data.facets?.corporations, state.corporation, "All corporations");
+      setFacetOptions(form.elements.station, data.facets?.stations, state.station, tr("All stations"));
+      setFacetOptions(form.elements.corporation, data.facets?.corporations, state.corporation, tr("All corporations"));
     }
     let body;
     if (!data.rows.length) {
       const message = hasFilters()
-        ? emptyState("briefcase", "No results match these filters", "Try clearing a filter.")
+        ? emptyState("briefcase", tr("No results match these filters"), tr("Try clearing a filter."))
         : view === "trades"
-          ? emptyState("briefcase", "No wallet trades in this period", "Completed fills by bot pilots and their corporations appear here; listings alone are not sales.")
-          : emptyState("briefcase", `No open ${view} orders`, view === "buy" ? "Bot pilots and their corporations have no buy orders open right now." : "Bot pilots and their corporations have no sell orders open right now.");
+          ? emptyState("briefcase", tr("No wallet trades in this period"), tr("Completed fills by bot pilots and their corporations appear here; listings alone are not sales."))
+          : emptyState("briefcase", tr("No open {0} orders", enumText(view)), view === "buy" ? tr("Bot pilots and their corporations have no buy orders open right now.") : tr("Bot pilots and their corporations have no sell orders open right now."));
       body = message;
     } else {
       body = view === "trades" ? tradesTable(data.rows) : ordersTable(data.rows);
@@ -159,13 +163,13 @@ const draw = coalesce(async () => {
 function tradedWithoutSellTable(rows) {
   return `<div class="table-wrap"><table>
     <thead><tr>
-      <th scope="col">Item</th><th scope="col">Category</th><th scope="col">Last trade</th>
-      <th scope="col" class="num">Trades</th><th scope="col" class="num">Volume</th>
-      <th scope="col" class="num">Value</th><th scope="col" class="num">VWAP</th><th scope="col" class="num">Buy orders</th>
+      <th scope="col">${tr("Item")}</th><th scope="col">${tr("Category")}</th><th scope="col">${tr("Last trade")}</th>
+      <th scope="col" class="num">${tr("Trades")}</th><th scope="col" class="num">${tr("Volume")}</th>
+      <th scope="col" class="num">${tr("Value")}</th><th scope="col" class="num">${tr("VWAP")}</th><th scope="col" class="num">${tr("Buy orders")}</th>
     </tr></thead>
     <tbody>${rows.map((row) => `<tr>
       <td>${itemCell(row)}</td>
-      <td>${esc(row.categoryName || "Unknown category")}</td>
+      <td>${esc(row.categoryName || tr("Unknown category"))}</td>
       <td class="nowrap">${when(row.lastAt) || "—"}</td>
       <td class="num nowrap">${num(row.count)}</td>
       <td class="num nowrap">${num(row.volume)}</td>
@@ -191,31 +195,31 @@ const drawOverview = coalesce(async () => {
     const unknownBuys = Number(counts.buyOrdersWithUnknownTime) || 0;
     const marketable = data.marketable || {};
     const marketableLine = marketable.available === false
-      ? "Marketable SDE item count unknown (the SDE list is unavailable)"
-      : `${num(marketable.noOrderMarketableTypes)} of ${num(marketable.marketableTypes)} marketable SDE items have no bot orders${Number(marketable.unknownMarketableTypes) ? ` · ${num(marketable.unknownMarketableTypes)} published types excluded as unknown` : ""}`;
+      ? tr("Marketable SDE item count unknown (the SDE list is unavailable)")
+      : tr("{0} of {1} marketable SDE items have no bot orders{2}", num(marketable.noOrderMarketableTypes), num(marketable.marketableTypes), Number(marketable.unknownMarketableTypes) ? (" " + tr("· {0} published types excluded as unknown", num(marketable.unknownMarketableTypes))) : "");
     panel.innerHTML = `
       <div class="stats">
-        ${stat("Traded value", moneyCell(recent.value), `${num(recent.count)} wallet trades in the last ${windowDays} days`)}
-        ${stat("Traded volume", `${num(recent.volume)} units`, recent.latestAt ? `Last trade ${plainDate(recent.latestAt)}` : "No trades in this period")}
-        ${stat("Last 24 hours", moneyCell(last24.value), `${num(last24.count)} trades · ${num(last24.volume)} units`)}
-        ${stat("Traded with no sell order", num(counts.tradedItemsWithoutSellOrders), `of ${num(counts.tradedItems)} items traded in the window`)}
+        ${stat(tr("Traded value"), moneyCell(recent.value), tr("{0} wallet trades in the last {1} days", num(recent.count), windowDays))}
+        ${stat(tr("Traded volume"), tr("{0} units", num(recent.volume)), recent.latestAt ? tr("Last trade {0}", plainDate(recent.latestAt)) : tr("No trades in this period"))}
+        ${stat(tr("Last 24 hours"), moneyCell(last24.value), tr("{0} trades · {1} units", num(last24.count), num(last24.volume)))}
+        ${stat(tr("Traded with no sell order"), num(counts.tradedItemsWithoutSellOrders), tr("of {0} items traded in the window", num(counts.tradedItems)))}
       </div>
-      <div class="panel"><div class="panel-head"><h2>${icon("history")}Recently traded items with no bot sell order</h2>
-        <p>Bot wallet trades in the last ${esc(windowDays)} days; a buy order may still be open. ${industryLink("Open Industry")}</p></div>
+      <div class="panel"><div class="panel-head"><h2>${tr("{0}Recently traded items with no bot sell order", icon("history"))}</h2>
+        <p>${tr("Bot wallet trades in the last {0} days; a buy order may still be open. {1}", esc(windowDays), industryLink(tr("Open Industry")))}</p></div>
         ${tradedRows.length
           ? tradedWithoutSellTable(tradedRows)
-          : emptyState("history", recent.count ? "Every traded item has a sell order" : "No wallet trades in this period",
-            recent.count ? "Each item traded in this period has an open bot sell order." : "No completed fill was recorded in a bot or bot-corporation wallet in this period.")}
+          : emptyState("history", recent.count ? tr("Every traded item has a sell order") : tr("No wallet trades in this period"),
+            recent.count ? tr("Each item traded in this period has an open bot sell order.") : tr("No completed fill was recorded in a bot or bot-corporation wallet in this period."))}
       </div>
-      <div class="panel"><div class="panel-head"><h2>${icon("briefcase")}Oldest unfilled buy orders</h2>
-        <p>Open bot buy orders with a known listing time, oldest first.</p></div>
+      <div class="panel"><div class="panel-head"><h2>${tr("{0}Oldest unfilled buy orders", icon("briefcase"))}</h2>
+        <p>${tr("Open bot buy orders with a known listing time, oldest first.")}</p></div>
         ${oldestRows.length
           ? ordersTable(oldestRows)
-          : emptyState("briefcase", Number(counts.openBuyOrders) ? "No buy order has a known listing time" : "No open buy orders",
-            Number(counts.openBuyOrders) ? "Open buy orders exist, but none carries a listing time to rank by." : "Bot pilots and their corporations have no buy orders open right now.")}
-        ${unknownBuys ? `<p class="muted panel-body">${num(unknownBuys)} open buy order${unknownBuys === 1 ? "" : "s"} ha${unknownBuys === 1 ? "s" : "ve"} no known listing time and ${unknownBuys === 1 ? "is" : "are"} not ranked here (unknown, not newest).</p>` : ""}
+          : emptyState("briefcase", Number(counts.openBuyOrders) ? tr("No buy order has a known listing time") : tr("No open buy orders"),
+            Number(counts.openBuyOrders) ? tr("Open buy orders exist, but none carries a listing time to rank by.") : tr("Bot pilots and their corporations have no buy orders open right now."))}
+        ${unknownBuys ? `<p class="muted panel-body">${tr("{0} open buy order{1} ha{2} no known listing time and {3} not ranked here (unknown, not newest).", num(unknownBuys), englishOnly(unknownBuys === 1 ? "" : "s"), englishOnly(unknownBuys === 1 ? "s" : "ve"), englishOnly(unknownBuys === 1 ? "is" : "are"))}</p>` : ""}
       </div>
-      <p class="muted panel-body">${esc(data.coverage?.orders?.scope || "Open bot orders")} · ${esc(data.coverage?.trades?.scope || "Bot wallet trades")} · ${esc(marketableLine)} · generated ${esc(data.generatedAt ? new Date(data.generatedAt).toLocaleString() : "")}</p>`;
+      <p class="muted panel-body">${tr("{0} · {1} · {2} · generated {3}", esc(data.coverage?.orders?.scope || tr("Open bot orders")), esc(data.coverage?.trades?.scope || tr("Bot wallet trades")), esc(marketableLine), esc(data.generatedAt ? new Date(data.generatedAt).toLocaleString() : ""))}</p>`;
   } catch (error) {
     if (panel === $("market-overview-results")) {
       panel.innerHTML = `<div class="panel-body"><div class="notice error" role="alert">${esc(error.message)}</div></div>`;
@@ -225,25 +229,25 @@ const drawOverview = coalesce(async () => {
 
 const quoteCell = (price, quantity, orders) => price === null || price === undefined
   ? "—"
-  : `${moneyCell(price)}<span class="sub">${num(quantity)} units · ${num(orders)} order${orders === 1 ? "" : "s"}</span>`;
+  : `${moneyCell(price)}<span class="sub">${tr("{0} units · {1} order{2}", num(quantity), num(orders), englishOnly(orders === 1 ? "" : "s"))}</span>`;
 
 function commoditiesTable(rows, windowDays) {
   return `<div class="table-wrap"><table>
     <thead><tr>
-      <th scope="col">Item</th><th scope="col">Category</th><th scope="col">Group</th>
-      <th scope="col" class="num">Bot best bid</th><th scope="col" class="num">Bot best ask</th>
-      <th scope="col">Trades, last ${esc(num(windowDays))}d</th>
-      <th scope="col" class="num">Volume</th><th scope="col" class="num">Value</th>
+      <th scope="col">${tr("Item")}</th><th scope="col">${tr("Category")}</th><th scope="col">${tr("Group")}</th>
+      <th scope="col" class="num">${tr("Bot best bid")}</th><th scope="col" class="num">${tr("Bot best ask")}</th>
+      <th scope="col">${tr("Trades, last {0}d", esc(num(windowDays)))}</th>
+      <th scope="col" class="num">${tr("Volume")}</th><th scope="col" class="num">${tr("Value")}</th>
     </tr></thead>
     <tbody>${rows.map((row) => {
       const trades = row.recentTrades || {};
       return `<tr>
         <td>${itemCell(row)}</td>
-        <td>${esc(row.categoryName || "Unknown category")}</td>
-        <td>${esc(row.groupName || "Unknown group")}</td>
+        <td>${esc(row.categoryName || tr("Unknown category"))}</td>
+        <td>${esc(row.groupName || tr("Unknown group"))}</td>
         <td class="num nowrap">${quoteCell(row.bestBid, row.bidQuantity, row.bidOrders)}</td>
         <td class="num nowrap">${quoteCell(row.bestAsk, row.askQuantity, row.askOrders)}</td>
-        <td class="nowrap">${trades.count ? `${num(trades.count)} · ${when(trades.lastAt) || "—"}` : "None"}</td>
+        <td class="nowrap">${trades.count ? `${num(trades.count)} · ${when(trades.lastAt) || "—"}` : tr("None")}</td>
         <td class="num nowrap">${num(trades.volume)}</td>
         <td class="num nowrap">${moneyCell(trades.value)}</td>
       </tr>`;
@@ -253,13 +257,13 @@ function commoditiesTable(rows, windowDays) {
 
 function setCategoryOptions(select, categories, current) {
   if (!select) return;
-  const options = [`<option value="">All categories</option>`];
+  const options = [`<option value="">${tr("All categories")}</option>`];
   for (const category of categories || []) {
     options.push(`<option value="${esc(category.id)}"${String(category.id) === String(current) && current !== "" ? " selected" : ""}>${esc(category.name)} (${num(category.count)})</option>`);
   }
   if (current !== "" && current !== null && current !== undefined
     && !(categories || []).some((category) => String(category.id) === String(current))) {
-    options.push(`<option value="${esc(current)}" selected>Category ${esc(current)}</option>`);
+    options.push(`<option value="${esc(current)}" selected>${tr("Category {0}", esc(current))}</option>`);
   }
   select.innerHTML = options.join("");
   select.value = current || "";
@@ -268,15 +272,15 @@ function setCategoryOptions(select, categories, current) {
 function commoditiesCoverage(data) {
   const coverage = data.coverage || {};
   const checked = coverage.marketableTypes === null || coverage.marketableTypes === undefined
-    ? "Marketable type count unknown"
-    : `${num(coverage.marketableTypes)} marketable types checked`;
+    ? tr("Marketable type count unknown")
+    : tr("{0} marketable types checked", num(coverage.marketableTypes));
   const noOrders = coverage.noOrderMarketableTypes === null || coverage.noOrderMarketableTypes === undefined
     ? ""
-    : ` · ${num(coverage.noOrderMarketableTypes)} of ${num(coverage.marketableTypes)} have no bot orders`;
+    : (" " + tr("· {0} of {1} have no bot orders", num(coverage.noOrderMarketableTypes), num(coverage.marketableTypes)));
   const unknown = Number(coverage.unknownMarketableTypes)
-    ? ` · ${num(coverage.unknownMarketableTypes)} published types have no market group in the SDE record and are excluded as unknown`
+    ? (" " + tr("· {0} published types have no market group in the SDE record and are excluded as unknown", num(coverage.unknownMarketableTypes)))
     : "";
-  return `<p class="muted panel-body">${esc(coverage.scope || "Published marketable SDE items")} · ${esc(checked)}${esc(noOrders)}${esc(unknown)} · generated ${esc(data.generatedAt ? new Date(data.generatedAt).toLocaleString() : "")}</p>`;
+  return `<p class="muted panel-body">${tr("{0} · {1}{2}{3} · generated {4}", esc(coverage.scope || tr("Published marketable SDE items")), esc(checked), esc(noOrders), esc(unknown), esc(data.generatedAt ? new Date(data.generatedAt).toLocaleString() : ""))}</p>`;
 }
 
 const drawBrowser = coalesce(async () => {
@@ -298,11 +302,11 @@ const drawBrowser = coalesce(async () => {
     if (form) setCategoryOptions(form.elements.category, data.facets?.categories, state.commodityCategory);
     let body;
     if (!data.available) {
-      body = emptyState("briefcase", "Marketable item list unavailable", "The local SDE item list could not be read, so marketable items cannot be listed. That is unknown, not an empty market.");
+      body = emptyState("briefcase", tr("Marketable item list unavailable"), tr("The local SDE item list could not be read, so marketable items cannot be listed. That is unknown, not an empty market."));
     } else if (!data.rows.length) {
       body = hasCommodityFilters()
-        ? emptyState("briefcase", "No commodities match these filters", "Try clearing the search, category or No open bot orders filter.")
-        : emptyState("briefcase", "No marketable items", "The local SDE item list has no published marketable types.");
+        ? emptyState("briefcase", tr("No commodities match these filters"), tr("Try clearing the search, category or No open bot orders filter."))
+        : emptyState("briefcase", tr("No marketable items"), tr("The local SDE item list has no published marketable types."));
     } else {
       body = commoditiesTable(data.rows, data.history?.windowDays);
     }
@@ -317,7 +321,7 @@ const drawBrowser = coalesce(async () => {
 function depthTable(levels, emptyText) {
   if (!levels.length) return emptyState("briefcase", emptyText, "");
   return `<div class="table-wrap"><table>
-    <thead><tr><th scope="col" class="num">Unit price</th><th scope="col" class="num">Quantity</th><th scope="col" class="num">Orders</th></tr></thead>
+    <thead><tr><th scope="col" class="num">${tr("Unit price")}</th><th scope="col" class="num">${tr("Quantity")}</th><th scope="col" class="num">${tr("Orders")}</th></tr></thead>
     <tbody>${levels.map((level) => `<tr>
       <td class="num nowrap">${moneyCell(level.price)}</td>
       <td class="num nowrap">${num(level.quantity)}</td>
@@ -346,46 +350,46 @@ async function drawCommodity(ctx, typeID) {
       data.coverage?.trades?.scope,
     ].filter(Boolean).join(" · ");
     const historyLine = history.from
-      ? `Wallet trades: last ${num(history.windowDays)} days, ${new Date(history.from).toLocaleDateString()} to ${new Date(history.to).toLocaleDateString()}${history.earliestAt ? `; oldest trade shown ${new Date(history.earliestAt).toLocaleString()}` : "; no trades in this period"}.`
+      ? tr("Wallet trades: last {0} days, {1} to {2}{3}.", num(history.windowDays), new Date(history.from).toLocaleDateString(), new Date(history.to).toLocaleDateString(), history.earliestAt ? tr("; oldest trade shown {0}", new Date(history.earliestAt).toLocaleString()) : tr("; no trades in this period"))
       : "";
     const filtered = station || corporation
-      ? `<p class="muted">Filtered by ${[station && `station ${station}`, corporation && `corporation ${corporation}`].filter(Boolean).join(" · ")}. <button class="btn small" type="button" data-market-clear>Clear filters</button></p>`
+      ? `<p class="muted">${tr("Filtered by {0}.", [station && tr("station {0}", station), corporation && tr("corporation {0}", corporation)].filter(Boolean).join(" · "))} <button class="btn small" type="button" data-market-clear>${tr("Clear filters")}</button></p>`
       : "";
     const marketableNote = data.marketable === true
-      ? "Marketable in the local SDE"
+      ? tr("Marketable in the local SDE")
       : data.marketable === false
-        ? "Not marketable in the local SDE"
-        : "Marketability unknown in the local SDE record";
-    const sdeLine = `<p class="muted">${esc(data.categoryName || "Unknown category")} · ${esc(data.groupName || "Unknown group")} · ${esc(marketableNote)}</p>`;
+        ? tr("Not marketable in the local SDE")
+        : tr("Marketability unknown in the local SDE record");
+    const sdeLine = `<p class="muted">${esc(data.categoryName || tr("Unknown category"))} · ${esc(data.groupName || tr("Unknown group"))} · ${esc(marketableNote)}</p>`;
     $("view").innerHTML = `
-      <p><a href="#market/${backView()}">${icon("arrow-left")} Back to Market</a></p>
-      ${pageHead("briefcase", esc(data.item || "Commodity"), "Open bot orders and bot wallet trades for this item.", `<a class="btn ghost" href="#industry">Industry</a>`)}
+      <p><a href="#market/${backView()}">${tr("{0} Back to Market", icon("arrow-left"))}</a></p>
+      ${pageHead("briefcase", esc(data.item || tr("Commodity")), tr("Open bot orders and bot wallet trades for this item."), `<a class="btn ghost" href="#industry">${tr("Industry")}</a>`)}
       ${sdeLine}
       ${filtered}
       <div class="stats">
-        ${stat("Best bid", data.bestBid === null || data.bestBid === undefined ? "No buy orders" : moneyCell(data.bestBid), `${num(data.bidOrders)} buy order${data.bidOrders === 1 ? "" : "s"}`)}
-        ${stat("Best ask", data.bestAsk === null || data.bestAsk === undefined ? "No sell orders" : moneyCell(data.bestAsk), `${num(data.askOrders)} sell order${data.askOrders === 1 ? "" : "s"}`)}
-        ${stat("Stock listed", `${num(data.askQuantity)} units`, "Total quantity on open sell orders")}
-        ${stat("Bid quantity", `${num(data.bidQuantity)} units`, data.spread === null ? "No two-sided market" : `Spread ${moneyCell(data.spread)} (${num(data.spreadPercent)}%)`)}
-        ${stat("Traded volume", `${num(trades.volume)} units`, `${num(trades.count)} wallet trades in the period${trades.vwap ? ` · VWAP ${moneyCell(trades.vwap)}` : ""}`)}
-        ${stat("Last trade", trades.lastPrice ? moneyCell(trades.lastPrice) : "None in this period", trades.lastAt ? new Date(trades.lastAt).toLocaleString() : "Listings are not sales")}
+        ${stat(tr("Best bid"), data.bestBid === null || data.bestBid === undefined ? tr("No buy orders") : moneyCell(data.bestBid), tr("{0} buy order{1}", num(data.bidOrders), englishOnly(data.bidOrders === 1 ? "" : "s")))}
+        ${stat(tr("Best ask"), data.bestAsk === null || data.bestAsk === undefined ? tr("No sell orders") : moneyCell(data.bestAsk), tr("{0} sell order{1}", num(data.askOrders), englishOnly(data.askOrders === 1 ? "" : "s")))}
+        ${stat(tr("Stock listed"), tr("{0} units", num(data.askQuantity)), tr("Total quantity on open sell orders"))}
+        ${stat(tr("Bid quantity"), tr("{0} units", num(data.bidQuantity)), data.spread === null ? tr("No two-sided market") : tr("Spread {0} ({1}%)", moneyCell(data.spread), num(data.spreadPercent)))}
+        ${stat(tr("Traded volume"), tr("{0} units", num(trades.volume)), tr("{0} wallet trades in the period{1}", num(trades.count), trades.vwap ? (" " + tr("· VWAP {0}", moneyCell(trades.vwap))) : ""))}
+        ${stat(tr("Last trade"), trades.lastPrice ? moneyCell(trades.lastPrice) : tr("None in this period"), trades.lastAt ? new Date(trades.lastAt).toLocaleString() : tr("Listings are not sales"))}
       </div>
-      <div class="panel"><div class="panel-head"><h2>${icon("briefcase")}Sell orders, lowest ask first</h2>
-        <p>${num(data.askQuantity)} units listed.</p></div>
-        ${depthTable(data.depth?.asks || [], "No sell orders")}
+      <div class="panel"><div class="panel-head"><h2>${tr("{0}Sell orders, lowest ask first", icon("briefcase"))}</h2>
+        <p>${tr("{0} units listed.", num(data.askQuantity))}</p></div>
+        ${depthTable(data.depth?.asks || [], tr("No sell orders"))}
       </div>
-      <div class="panel"><div class="panel-head"><h2>${icon("briefcase")}Buy orders, highest bid first</h2>
-        <p>${num(data.bidQuantity)} units wanted.</p></div>
-        ${depthTable(data.depth?.bids || [], "No buy orders")}
+      <div class="panel"><div class="panel-head"><h2>${tr("{0}Buy orders, highest bid first", icon("briefcase"))}</h2>
+        <p>${tr("{0} units wanted.", num(data.bidQuantity))}</p></div>
+        ${depthTable(data.depth?.bids || [], tr("No buy orders"))}
       </div>
-      <div class="panel"><div class="panel-head"><h2>${icon("history")}Recent wallet trades</h2>
+      <div class="panel"><div class="panel-head"><h2>${tr("{0}Recent wallet trades", icon("history"))}</h2>
         <p>${esc(historyLine)}${scope ? ` ${esc(scope)}.` : ""}</p></div>
         ${(data.recentTrades || []).length
           ? tradesTable(data.recentTrades)
-          : emptyState("history", "No wallet trades in this period", "No completed fill for this item was recorded in a bot or bot-corporation wallet. Open listings do not count as sales.")}
-        <p class="muted panel-body">${num(trades.volume)} units for ${moneyCell(trades.value)} in the window${trades.high ? ` · high ${moneyCell(trades.high)} · low ${moneyCell(trades.low)}` : ""}.</p>
+          : emptyState("history", tr("No wallet trades in this period"), tr("No completed fill for this item was recorded in a bot or bot-corporation wallet. Open listings do not count as sales."))}
+        <p class="muted panel-body">${tr("{0} units for {1} in the window{2}.", num(trades.volume), moneyCell(trades.value), trades.high ? (" " + tr("· high {0} · low {1}", moneyCell(trades.high), moneyCell(trades.low))) : "")}</p>
       </div>`;
-    if (ctx?.setCrumbs) ctx.setCrumbs([{ label: "Market", href: "#market" }, { label: data.item || "Commodity" }]);
+    if (ctx?.setCrumbs) ctx.setCrumbs([{ label: tr("Market"), href: "#market" }, { label: data.item || tr("Commodity") }]);
     const clear = $("view").querySelector("[data-market-clear]");
     if (clear) clear.addEventListener("click", () => {
       state.search = ""; state.station = ""; state.corporation = ""; state.item = ""; state.page = 0;
@@ -414,7 +418,7 @@ export async function render(ctx) {
   state.view = view;
   if (view === "overview") {
     if (ctx.fresh || !$("market-overview-results")) {
-      $("view").innerHTML = `${pageHead("briefcase", "Market", "Recent traded volume and value, items traded with no bot sell order, and the oldest unfilled buy orders.")}
+      $("view").innerHTML = `${pageHead("briefcase", tr("Market"), tr("Recent traded volume and value, items traded with no bot sell order, and the oldest unfilled buy orders."))}
         ${tabsNav(view)}
         <div id="market-overview-results">${skeleton(3)}</div>`;
     }
@@ -423,17 +427,17 @@ export async function render(ctx) {
   }
   if (view === "commodities") {
     if (ctx.fresh || !$("market-commodities-results")) {
-      $("view").innerHTML = `${pageHead("briefcase", "Market", "All marketable items from the local SDE list. Bot best bid and ask are from open orders of bot pilots and their corporations only.")}
+      $("view").innerHTML = `${pageHead("briefcase", tr("Market"), tr("All marketable items from the local SDE list. Bot best bid and ask are from open orders of bot pilots and their corporations only."))}
         ${tabsNav(view)}
-        <section class="panel" aria-label="Commodities">
+        <section class="panel" aria-label="${tr("Commodities")}">
           <div class="panel-head">
             <form class="toolbar" id="market-commodities-search">
-              <input class="field" type="search" name="search" maxlength="80" aria-label="Search commodities by item, group, category or type ID"
-                placeholder="Item, group, category or type ID" value="${esc(state.commoditySearch)}">
-              <select class="field" name="category" aria-label="Filter by category"><option value="">All categories</option></select>
-              <label class="check"><input type="checkbox" name="noOrders"${state.commodityNoOrders ? " checked" : ""}> No open bot orders</label>
-              <button class="btn" type="submit">Search</button>
-              <button class="btn ghost" type="button" data-commodities-reset>Reset</button>
+              <input class="field" type="search" name="search" maxlength="80" aria-label="${tr("Search commodities by item, group, category or type ID")}"
+                placeholder="${tr("Item, group, category or type ID")}" value="${esc(state.commoditySearch)}">
+              <select class="field" name="category" aria-label="${tr("Filter by category")}"><option value="">${tr("All categories")}</option></select>
+              <label class="check"><input type="checkbox" name="noOrders"${state.commodityNoOrders ? " checked" : ""}> ${tr("No open bot orders")}</label>
+              <button class="btn" type="submit">${tr("Search")}</button>
+              <button class="btn ghost" type="button" data-commodities-reset>${tr("Reset")}</button>
             </form>
           </div>
           <div id="market-commodities-results">${skeleton(3)}</div>
@@ -469,19 +473,19 @@ export async function render(ctx) {
     return;
   }
   if (ctx.fresh || !$("market-results")) {
-    $("view").innerHTML = `${pageHead("briefcase", "Market", "Open orders and completed wallet trades for bot pilots and their corporations.")}
+    $("view").innerHTML = `${pageHead("briefcase", tr("Market"), tr("Open orders and completed wallet trades for bot pilots and their corporations."))}
       ${tabsNav(view)}
       <section class="panel" aria-label="${tabs[view]}">
         <div class="panel-head">
           <form class="toolbar" id="market-search">
-            <input class="field" type="search" name="search" maxlength="80" aria-label="Search by item, station, pilot or corporation"
-              placeholder="Item, station, pilot or corporation" value="${esc(state.search)}">
-            <input class="field" type="search" name="item" maxlength="80" aria-label="Filter by item"
-              placeholder="Item" value="${esc(state.item)}">
-            <select class="field" name="station" aria-label="Filter by station"><option value="">All stations</option></select>
-            <select class="field" name="corporation" aria-label="Filter by corporation"><option value="">All corporations</option></select>
-            <button class="btn" type="submit">Search</button>
-            <button class="btn ghost" type="button" data-market-reset>Reset</button>
+            <input class="field" type="search" name="search" maxlength="80" aria-label="${tr("Search by item, station, pilot or corporation")}"
+              placeholder="${tr("Item, station, pilot or corporation")}" value="${esc(state.search)}">
+            <input class="field" type="search" name="item" maxlength="80" aria-label="${tr("Filter by item")}"
+              placeholder="${tr("Item")}" value="${esc(state.item)}">
+            <select class="field" name="station" aria-label="${tr("Filter by station")}"><option value="">${tr("All stations")}</option></select>
+            <select class="field" name="corporation" aria-label="${tr("Filter by corporation")}"><option value="">${tr("All corporations")}</option></select>
+            <button class="btn" type="submit">${tr("Search")}</button>
+            <button class="btn ghost" type="button" data-market-reset>${tr("Reset")}</button>
           </form>
         </div>
         <div id="market-results">${skeleton(3)}</div>

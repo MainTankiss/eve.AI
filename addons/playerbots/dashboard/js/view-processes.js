@@ -1,3 +1,7 @@
+import { enumText } from "./i18n.js";
+import { translator, englishOnly } from "./i18n.js";
+const tr = translator("view-processes");
+
 // Processes: what carries the bots, at a glance. Overview (the default) is a
 // set of tiles that glow by state with one number each; Advanced lists every
 // part line by line with all its numbers. Refreshes every 3 s while open.
@@ -15,21 +19,21 @@ let devListenerBound = false;
 let mode = "overview";
 try { mode = localStorage.getItem("playerbots.processes.mode") === "advanced" ? "advanced" : "overview"; } catch { mode = "overview"; }
 
-const KIND_LABEL = { process: "process", thread: "thread", container: "container", module: "part" };
-const STATE_LABEL = { ok: "running", busy: "busy", idle: "idle", down: "down" };
+const KIND_LABEL = { process: tr("process"), thread: tr("thread"), container: tr("container"), module: tr("part") };
+const STATE_LABEL = { ok: tr("running"), busy: tr("busy"), idle: tr("idle"), down: tr("down") };
 // What each tile shows: its icon, its headline number, and a short label.
 const TILE = {
-  server: { icon: "cpu", metric: "loop p95", label: "game loop delay" },
-  director: { icon: "briefcase", metric: "working", label: "pilots working" },
-  "director-planner": { icon: "list", metric: "ready", label: "idle pilots ready" },
-  scheduler: { icon: "clock", metric: "steps/min", label: "steps a minute" },
-  space: { icon: "ship", metric: "in space", label: "bots in space" },
-  threats: { icon: "shield", metric: "sighted", label: "big ships sighted" },
-  compute: { icon: "layers", metric: "threads", label: "threads" },
-  saves: { icon: "inbox", metric: null, label: "saves every 2 s" },
-  brain: { icon: "brain", metric: "replies", label: "replies in local" },
-  addon: { icon: "bolt", metric: null, label: "dashboard and add-on cycle" },
-  territory: { icon: "world", metric: null, label: "intel map" },
+  server: { icon: "cpu", metric: "loop p95", label: tr("game loop delay") },
+  director: { icon: "briefcase", metric: "working", label: tr("pilots working") },
+  "director-planner": { icon: "list", metric: "ready", label: tr("idle pilots ready") },
+  scheduler: { icon: "clock", metric: "steps/min", label: tr("steps a minute") },
+  space: { icon: "ship", metric: "in space", label: tr("bots in space") },
+  threats: { icon: "shield", metric: "sighted", label: tr("big ships sighted") },
+  compute: { icon: "layers", metric: "threads", label: tr("threads") },
+  saves: { icon: "inbox", metric: null, label: tr("saves every 2 s") },
+  brain: { icon: "brain", metric: "replies", label: tr("replies in local") },
+  addon: { icon: "bolt", metric: null, label: tr("dashboard and add-on cycle") },
+  territory: { icon: "world", metric: null, label: tr("intel map") },
 };
 
 function flatten(nodes, out = []) {
@@ -62,11 +66,11 @@ function valueHtml(m) {
 function tile(item, big = false) {
   const spec = TILE[item.id] || { icon: "activity", metric: null, label: "" };
   const headline = spec.metric ? metricValue(item, spec.metric) : null;
-  return `<div class="ptile state-${esc(item.state)}${big ? " ptile-big" : ""}" title="${esc(item.why || "")}">
-    <div class="ptile-top"><span class="ptile-icon">${icon(spec.icon, { size: 18 })}</span><span class="ptile-name">${esc(item.name)}</span><span class="ptile-dot" aria-label="${esc(STATE_LABEL[item.state] || item.state)}"></span></div>
+  return `<div class="ptile state-${esc(item.state)}${big ? " ptile-big" : ""}" title="${esc(enumText(item.why) || "")}">
+    <div class="ptile-top"><span class="ptile-icon">${icon(spec.icon, { size: 18 })}</span><span class="ptile-name">${esc(enumText(item.name))}</span><span class="ptile-dot" aria-label="${esc(STATE_LABEL[item.state] || item.state)}"></span></div>
     <div class="ptile-value">${headline ? valueHtml(headline) : `<span class="ptile-word">${esc(STATE_LABEL[item.state] || item.state)}</span>`}</div>
     <div class="ptile-label">${esc(headline ? spec.label : spec.label || "")}</div>
-    <p class="ptile-why">${esc(item.why || "")}</p>
+    <p class="ptile-why">${esc(enumText(item.why) || "")}</p>
   </div>`;
 }
 
@@ -78,14 +82,14 @@ function overviewHtml(data) {
   const busy = all.filter((n) => n.state === "busy");
   const down = all.filter((n) => n.state === "down");
   const head = down.length
-    ? verdict("bad", `${down.length} part${down.length === 1 ? " is" : "s are"} down`, down.map((n) => `${n.name}: ${n.why}`).join(" "))
+    ? verdict("bad", tr("{0} part{1} down", down.length, englishOnly(down.length === 1 ? " is" : "s are")), down.map((n) => `${n.name}: ${n.why}`).join(" "))
     : busy.length
-      ? verdict("warn", `Running; ${busy.length} part${busy.length === 1 ? " is" : "s are"} busy`, busy.map((n) => n.name).join(", ") + ".")
-      : verdict("good", "Everything is running smoothly", server ? server.why : "");
+      ? verdict("warn", tr("Running; {0} part{1} busy", busy.length, englishOnly(busy.length === 1 ? " is" : "s are")), busy.map((n) => n.name).join(", ") + ".")
+      : verdict("good", tr("Everything is running smoothly"), server ? server.why : "");
   return `${head}
-    <div class="pgroup"><div class="pgroup-head">${icon("cpu", { size: 16 })}EveJS server<span>one game thread, with these parts</span></div>
+    <div class="pgroup"><div class="pgroup-head">${tr("{0}EveJS server", icon("cpu", { size: 16 }))}<span>${tr("one game thread, with these parts")}</span></div>
       <div class="ptiles">${server ? tile(server, true) : ""}${inside.map((n) => tile(n)).join("")}</div></div>
-    <div class="pgroup"><div class="pgroup-head">${icon("layers", { size: 16 })}Containers<span>separate processes next to the server</span></div>
+    <div class="pgroup"><div class="pgroup-head">${tr("{0}Containers", icon("layers", { size: 16 }))}<span>${tr("separate processes next to the server")}</span></div>
       <div class="ptiles">${outside.map((n) => tile(n)).join("")}</div></div>`;
 }
 
@@ -95,11 +99,11 @@ function box(item) {
   const first = (item.metrics || []).find((m) => Number.isFinite(Number(m.value)));
   return `<li class="ptree-item">
     <div class="ptree-box state-${esc(item.state)}">
-      <div class="ptree-head"><span class="ptree-dot" aria-hidden="true"></span><strong>${esc(item.name)}</strong>
+      <div class="ptree-head"><span class="ptree-dot" aria-hidden="true"></span><strong>${esc(enumText(item.name))}</strong>
         <span class="ptree-kind">${esc(KIND_LABEL[item.kind] || item.kind)}</span><span class="ptree-state">${esc(STATE_LABEL[item.state] || item.state)}</span></div>
-      <p class="ptree-why">${esc(item.why || "")}</p>
-      ${(item.metrics || []).length ? `<div class="ptree-metrics">${item.metrics.map((m) => `<span><em>${esc(m.label)}</em>${valueHtml(m)}</span>`).join("")}</div>` : ""}
-      ${spark.length > 1 && first ? `<div class="ptree-spark" title="${esc(first.label)}, last ${spark.length} readings">${sparkline(spark, { width: 180, height: 22 })}</div>` : ""}
+      <p class="ptree-why">${esc(enumText(item.why) || "")}</p>
+      ${(item.metrics || []).length ? `<div class="ptree-metrics">${item.metrics.map((m) => `<span><em>${esc(enumText(m.label))}</em>${valueHtml(m)}</span>`).join("")}</div>` : ""}
+      ${spark.length > 1 && first ? `<div class="ptree-spark" title="${tr("{0}, last {1} readings", esc(first.label), spark.length)}">${sparkline(spark, { width: 180, height: 22 })}</div>` : ""}
     </div>
     ${(item.children || []).length ? `<ul class="ptree">${item.children.map(box).join("")}</ul>` : ""}
   </li>`;
@@ -108,14 +112,14 @@ function box(item) {
 function draw(data) {
   const host = $("ptree-host");
   if (!host) return;
-  if (!data || !Array.isArray(data.tree)) { host.innerHTML = notice("The server did not send the process view.", ""); return; }
+  if (!data || !Array.isArray(data.tree)) { host.innerHTML = notice(tr("The server did not send the process view."), ""); return; }
   last = data;
   remember(data.tree);
   host.innerHTML = (mode === "advanced"
     ? `<ul class="ptree ptree-root">${data.tree.map(box).join("")}</ul>`
-    : overviewHtml(data)) + (prefs().developer ? devBlock("Raw process data", data) : "");
+    : overviewHtml(data)) + (prefs().developer ? devBlock(tr("Raw process data"), data) : "");
   const stamp = $("ptree-stamp");
-  if (stamp) stamp.textContent = `Updated ${rel(data.at)}`;
+  if (stamp) stamp.textContent = tr("Updated {0}", rel(data.at));
 }
 
 // One request at a time: a slow server (answers taking 20 s and more) piled
@@ -132,7 +136,7 @@ async function refresh() {
 async function refreshOnce() {
   try { draw(await getJSON("/api/processes")); } catch (error) {
     const host = $("ptree-host");
-    if (host && !last) host.innerHTML = notice(`Could not load the process view: ${esc(error.message)}`, "");
+    if (host && !last) host.innerHTML = notice(tr("Could not load the process view: {0}", esc(error.message)), "");
   }
 }
 
@@ -144,13 +148,13 @@ function setMode(next) {
 }
 
 export async function render(ctx) {
-  ctx.setCrumbs([{ label: "Processes", href: "#processes" }]);
-  const actions = `<span class="head-actions"><span class="seg" role="group" aria-label="View">
-      <button type="button" data-pmode="overview" aria-pressed="${mode === "overview"}">Overview</button>
-      <button type="button" data-pmode="advanced" aria-pressed="${mode === "advanced"}">Advanced</button></span>
-    ${devToggle(prefs().developer)}<span class="muted" id="ptree-stamp">${last ? `Updated ${esc(rel(last.at))}` : "Loading…"}</span></span>`;
-  $("view").innerHTML = `${pageHead("cpu", "Processes", "What carries the bots, how busy each part is, and why. Updates every 3 seconds.", actions)}
-    <div id="ptree-host">${icon("refresh")} Loading…</div>`;
+  ctx.setCrumbs([{ label: tr("Processes"), href: "#processes" }]);
+  const actions = `<span class="head-actions"><span class="seg" role="group" aria-label="${tr("View")}">
+      <button type="button" data-pmode="overview" aria-pressed="${mode === "overview"}">${tr("Overview")}</button>
+      <button type="button" data-pmode="advanced" aria-pressed="${mode === "advanced"}">${tr("Advanced")}</button></span>
+    ${devToggle(prefs().developer)}<span class="muted" id="ptree-stamp">${last ? tr("Updated {0}", esc(rel(last.at))) : tr("Loading…")}</span></span>`;
+  $("view").innerHTML = `${pageHead("cpu", tr("Processes"), tr("What carries the bots, how busy each part is, and why. Updates every 3 seconds."), actions)}
+    <div id="ptree-host">${tr("{0} Loading…", icon("refresh"))}</div>`;
   for (const button of document.querySelectorAll("[data-pmode]")) button.addEventListener("click", () => setMode(button.dataset.pmode));
   if (!devListenerBound) {
     devListenerBound = true;

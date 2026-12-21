@@ -370,13 +370,13 @@ test("the page derives running solely from running Jobs counts and labels the re
   assert.ok(view.includes("A shortfall by itself is not shown as running or blocked"), "raw/buy honesty note");
   assert.ok(view.includes("building or being prepared here is the build queue's own state"), "queue drawer separates building from running");
 
-  assert.ok(view.includes('["building", "Building"'), "queue tab has its own Building chip");
+  assert.ok(view.includes('["building", tr("Building")'), "queue tab has its own Building chip");
   assert.ok(view.includes("actually running — planned jobs do not count"), "targets Running chip says what it means");
   assert.ok(view.includes("Linked build-queue entry is waiting on purchases"), "Blocked chip title matches the narrowed meaning");
   assert.ok(!view.includes("Below target with no job running and nothing queued"), "old shortage-equals-blocked title is gone");
 
-  assert.ok(view.includes("queue #${vm.queueID}"), "tiles distinguish queue-linked duplicates");
-  assert.ok(view.includes("queue entry #${num(vm.queueID)}"), "drawer distinguishes the linked queue entry");
+  assert.ok(view.includes('tr("queue #{0}", vm.queueID)'), "tiles distinguish queue-linked duplicates");
+  assert.ok(view.includes('tr(", queue entry #{0}", num(vm.queueID))'), "drawer distinguishes the linked queue entry");
   assert.ok(view.includes("sameTypeQueueCount"), "duplicate queue entries are counted for the drawer note");
   assert.ok(view.includes("no queue-entry ID"), "drawer discloses job matching limits for duplicates");
 });

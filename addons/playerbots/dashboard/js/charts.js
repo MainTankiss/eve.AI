@@ -1,3 +1,6 @@
+import { translator } from "./i18n.js";
+const tr = translator("charts");
+
 // Charts for changing numbers: line charts over time (with an optional
 // reference line such as the living floor), stacked areas (the jobs mix) and
 // grouped bars (by day). Plain SVG in the dashboard's colours; hovering a
@@ -139,7 +142,7 @@ function chartBox(title, sub, legendHtml, svg) {
 }
 
 function emptyChart(title, sub, height) {
-  return chartBox(title, sub, "", `<div class="chart-empty" style="height:${height}px">Collecting data: the graph fills in over the next minutes.</div>`);
+  return chartBox(title, sub, "", `<div class="chart-empty" style="height:${height}px">${tr("Collecting data: the graph fills in over the next minutes.")}</div>`);
 }
 
 // One hover read-out for every line and stacked chart on the page.
@@ -187,9 +190,9 @@ export async function loadHistory() {
 // The population charts most pages share.
 export function populationChart(samples, opts = {}) {
   return lineChart(samples, [
-    { key: "online", label: "Online", color: "--st-travelling" },
-    { key: "working", label: "Working", color: "--st-working", area: true },
-    { key: "inSpace", label: "In space", color: "--violet" },
-    { key: "floor", label: "Living floor", color: "--warn", dashed: true },
-  ], { title: "Population, last 24 hours", sub: "Online as players see it, pilots working, pilots in space, and the living floor.", ...opts });
+    { key: "online", label: tr("Online"), color: "--st-travelling" },
+    { key: "working", label: tr("Working"), color: "--st-working", area: true },
+    { key: "inSpace", label: tr("In space"), color: "--violet" },
+    { key: "floor", label: tr("Living floor"), color: "--warn", dashed: true },
+  ], { title: tr("Population, last 24 hours"), sub: tr("Online as players see it, pilots working, pilots in space, and the living floor."), ...opts });
 }

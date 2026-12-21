@@ -580,7 +580,7 @@ test("the board is served through the token-protected dashboard routes and stays
   assert.match(view, /\/api\/market-commodities\?/);
   assert.match(view, /\/api\/market-overview\?/);
   assert.doesNotMatch(view, /postJSON|method:\s*"POST"/, "the Market page never writes");
-  assert.match(view, /No open \$\{view\} orders/);
+  assert.ok(view.includes('tr("No open {0} orders", enumText(view))'));
   assert.match(view, /commodity\//);
   assert.match(view, /"commodities"/, "the browser has its own tab");
   assert.match(view, /#industry/, "the detail and overview link on to Industry");

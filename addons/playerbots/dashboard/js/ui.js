@@ -1,3 +1,9 @@
+import { enumText } from "./i18n.js";
+import { serverMessage } from "./server-messages.js";
+import { locale } from "./i18n.js";
+import { translator } from "./i18n.js";
+const tr = translator("ui");
+
 // Shared formatting and rendering helpers. Every value placed in HTML goes
 // through esc() unless it is markup built here.
 
@@ -25,7 +31,7 @@ export function isk(value) {
 export function ms(value) {
   const n = Number(value);
   if (!Number.isFinite(n)) return "—";
-  return n >= 1000 ? `${(n / 1000).toFixed(2)} s` : `${n.toFixed(n >= 10 ? 0 : 1)} ms`;
+  return n >= 1000 ? tr("{0} s", (n / 1000).toFixed(2)) : tr("{0} ms", n.toFixed(n >= 10 ? 0 : 1));
 }
 
 export function duration(value) {
@@ -33,7 +39,7 @@ export function duration(value) {
   const h = Math.floor(total / 3600);
   const m = Math.floor((total % 3600) / 60);
   const s = total % 60;
-  return h ? `${h}h ${m}m` : m ? `${m}m ${s}s` : `${s}s`;
+  return h ? tr("{0}h {1}m", h, m) : m ? tr("{0}m {1}s", m, s) : tr("{0}s", s);
 }
 
 // "4 min ago", "in 3 min"; absolute time goes in the title attribute.
@@ -43,8 +49,9 @@ export function rel(value) {
   const diff = Math.round((Date.now() - t) / 1000);
   const abs = Math.abs(diff);
   const unit = abs < 60 ? [abs, "s"] : abs < 3600 ? [Math.round(abs / 60), "min"] : abs < 86400 ? [Math.round(abs / 3600), "h"] : [Math.round(abs / 86400), "d"];
-  if (abs < 5) return "just now";
-  return diff >= 0 ? `${unit[0]} ${unit[1]} ago` : `in ${unit[0]} ${unit[1]}`;
+  if (abs < 5) return tr("just now");
+  if (locale === "zh-CN") unit[1] = { s: "秒", min: "分钟", h: "小时", d: "天" }[unit[1]];
+  return diff >= 0 ? tr("{0} {1} ago", unit[0], unit[1]) : tr("in {0} {1}", unit[0], unit[1]);
 }
 
 export function when(value) {
@@ -123,10 +130,14 @@ export function pilotCell(row) {
 }
 
 export const STATE_ORDER = ["working", "travelling", "holding", "queued", "cooling", "paused", "standby", "idle", "offline"];
-export const STATE_LABELS = { working: "Working", travelling: "Travelling", holding: "Holding", queued: "Queued", cooling: "Cooling down", paused: "Paused", standby: "Standing by", idle: "Idle", offline: "Offline" };
+export const STATE_LABELS = { working: tr("Working"), travelling: tr("Travelling"), holding: tr("Holding"), queued: tr("Queued"), cooling: tr("Cooling down"), paused: tr("Paused"), standby: tr("Standing by"), idle: tr("Idle"), offline: tr("Offline") };
+
+export function stateLabel(state, label) {
+  return enumText(label) || STATE_LABELS[state] || state;
+}
 
 export function stateTag(state, label) {
-  return `<span class="state ${esc(state)}">${esc(label || STATE_LABELS[state] || state)}</span>`;
+  return `<span class="state ${esc(state)}">${esc(stateLabel(state, label))}</span>`;
 }
 
 // Clickable stacked bar of state counts. counts: [{id,label,count}]
@@ -134,10 +145,10 @@ export function stateBar(states, { selected = [], small = false } = {}) {
   const total = states.reduce((sum, s) => sum + (Number(s.count) || 0), 0) || 1;
   const visible = states.filter((s) => Number(s.count) > 0);
   if (small) {
-    return `<div class="statebar small" title="${esc(visible.map((s) => `${s.label || STATE_LABELS[s.id]} ${num(s.count)}`).join(" · "))}">${visible.map((s) => `<span class="bg-${esc(s.id)}" style="width:${(s.count * 100 / total).toFixed(2)}%"></span>`).join("")}</div>`;
+    return `<div class="statebar small" title="${esc(visible.map((s) => `${stateLabel(s.id, s.label)} ${num(s.count)}`).join(" · "))}">${visible.map((s) => `<span class="bg-${esc(s.id)}" style="width:${(s.count * 100 / total).toFixed(2)}%"></span>`).join("")}</div>`;
   }
-  return `<div class="statebar">${visible.map((s) => `<button type="button" data-state="${esc(s.id)}" class="bg-${esc(s.id)}${selected.includes(s.id) ? " on" : ""}" style="flex:${s.count} 0 0" title="${esc(s.label || STATE_LABELS[s.id] || s.id)}: ${num(s.count)}"></button>`).join("")}</div>
-    <div class="legend">${states.map((s) => `<button type="button" data-state="${esc(s.id)}" class="${selected.includes(s.id) ? "on" : ""}"><span class="swatch bg-${esc(s.id)}"></span>${esc(s.label || STATE_LABELS[s.id] || s.id)} <b>${num(s.count)}</b></button>`).join("")}</div>`;
+  return `<div class="statebar">${visible.map((s) => `<button type="button" data-state="${esc(s.id)}" class="bg-${esc(s.id)}${selected.includes(s.id) ? " on" : ""}" style="flex:${s.count} 0 0" title="${esc(stateLabel(s.id, s.label))}: ${num(s.count)}"></button>`).join("")}</div>
+    <div class="legend">${states.map((s) => `<button type="button" data-state="${esc(s.id)}" class="${selected.includes(s.id) ? "on" : ""}"><span class="swatch bg-${esc(s.id)}"></span>${esc(stateLabel(s.id, s.label))} <b>${num(s.count)}</b></button>`).join("")}</div>`;
 }
 
 export function stat(label, value, detail = "", accent = "", iconName = "", spark = "") {
@@ -150,9 +161,9 @@ export function emptyRow(cols, text) {
 
 export function pager(page, pageSize, total, prefix) {
   const pages = Math.max(1, Math.ceil(total / pageSize));
-  return `<div class="pager"><span>${num(total)} total · page ${num(page + 1)} of ${num(pages)}</span>
-    <button class="btn small" type="button" data-page="${prefix}:prev" ${page <= 0 ? "disabled" : ""}>${icon("chevron-left", { size: 16 })}<span>Previous</span></button>
-    <button class="btn small" type="button" data-page="${prefix}:next" ${page + 1 >= pages ? "disabled" : ""}><span>Next</span>${icon("chevron-right", { size: 16 })}</button></div>`;
+  return `<div class="pager"><span>${tr("{0} total · page {1} of {2}", num(total), num(page + 1), num(pages))}</span>
+    <button class="btn small" type="button" data-page="${prefix}:prev" ${page <= 0 ? "disabled" : ""}>${icon("chevron-left", { size: 16 })}<span>${tr("Previous")}</span></button>
+    <button class="btn small" type="button" data-page="${prefix}:next" ${page + 1 >= pages ? "disabled" : ""}><span>${tr("Next")}</span>${icon("chevron-right", { size: 16 })}</button></div>`;
 }
 
 // Every toast this visit, newest first, for the bell in the top bar.
@@ -160,7 +171,7 @@ export const notifications = [];
 const NOTIFY_LIMIT = 50;
 
 export function toast(message, kind = "") {
-  const text = String(message ?? "");
+  const text = String(serverMessage(message) ?? "");
   notifications.unshift({ message: text, kind, at: Date.now() });
   notifications.length = Math.min(notifications.length, NOTIFY_LIMIT);
   document.dispatchEvent(new CustomEvent("playerbots:notify"));
@@ -176,11 +187,11 @@ export function toast(message, kind = "") {
 }
 
 // Promise<boolean> confirm dialog.
-export function confirmDialog(title, body, confirmLabel = "Confirm", danger = false) {
+export function confirmDialog(title, body, confirmLabel = tr("Confirm"), danger = false) {
   const dialog = $("dialog");
   dialog.className = "narrow";
   dialog.innerHTML = `<div class="dialog-head"><h2>${esc(title)}</h2></div><p>${esc(body)}</p>
-    <div class="dialog-actions"><button type="button" class="btn ghost" data-answer="no">Cancel</button><button type="button" class="btn ${danger ? "danger" : "primary"}" data-answer="yes">${esc(confirmLabel)}</button></div>`;
+    <div class="dialog-actions"><button type="button" class="btn ghost" data-answer="no">${tr("Cancel")}</button><button type="button" class="btn ${danger ? "danger" : "primary"}" data-answer="yes">${esc(confirmLabel)}</button></div>`;
   return new Promise((resolve) => {
     const done = (answer) => { dialog.close(); resolve(answer); };
     dialog.onclick = (event) => {
@@ -195,7 +206,7 @@ export function confirmDialog(title, body, confirmLabel = "Confirm", danger = fa
 export function showDialog(title, html) {
   const dialog = $("dialog");
   dialog.className = "";
-  dialog.innerHTML = `<div class="dialog-head"><h2>${esc(title)}</h2><button type="button" aria-label="Close" data-close>${icon("close")}</button></div>${html}`;
+  dialog.innerHTML = `<div class="dialog-head"><h2>${esc(title)}</h2><button type="button" aria-label="${tr("Close")}" data-close>${icon("close")}</button></div>${html}`;
   dialog.onclick = (event) => { if (event.target.closest("[data-close]")) dialog.close(); };
   dialog.oncancel = null;
   dialog.showModal();
@@ -281,11 +292,11 @@ export function stack(parts) {
 export function devBlock(title, data) {
   let text = "";
   try { text = JSON.stringify(data, null, 2); } catch { text = String(data); }
-  if (text.length > 60_000) text = `${text.slice(0, 60_000)}\n… (cut at 60,000 characters)`;
+  if (text.length > 60_000) text = tr("{0}\n… (cut at 60,000 characters)", text.slice(0, 60_000));
   return `<details class="dev-only dev-block"><summary>${icon("hash", { size: 15 })}${esc(title)}</summary><pre>${esc(text)}</pre></details>`;
 }
 
 // The Developer switch for a page header.
 export function devToggle(on) {
-  return `<label class="dev-switch" title="Show raw data and line-by-line views"><input type="checkbox" data-dev-toggle ${on ? "checked" : ""}><span>Developer details</span></label>`;
+  return `<label class="dev-switch" title="${tr("Show raw data and line-by-line views")}"><input type="checkbox" data-dev-toggle ${on ? "checked" : ""}><span>${tr("Developer details")}</span></label>`;
 }
