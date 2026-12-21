@@ -219,7 +219,7 @@ test("the dashboard has a Projects page behind /api/projects", () => {
   const dash = path.join(__dirname, "../addons/playerbots");
   assert.match(fs.readFileSync(path.join(dash, "dashboard-server.js"), "utf8"), /url\.pathname === "\/api\/projects"[\s\S]{0,300}\/v1\/dashboard\/projects/);
   const app = fs.readFileSync(path.join(dash, "dashboard/js/app.js"), "utf8");
-  assert.match(app, /\{ view: "projects", label: "Projects"/);
+  assert.match(app, /\{ view: "projects", label: tr\("Projects"\)/);
   const view = fs.readFileSync(path.join(dash, "dashboard/js/view-projects.js"), "utf8");
   assert.match(view, /For the love of the Emperor/);
   assert.match(view, /verdict\(/);

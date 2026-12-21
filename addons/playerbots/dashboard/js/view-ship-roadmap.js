@@ -1,3 +1,7 @@
+import { enumText } from "./i18n.js";
+import { translator } from "./i18n.js";
+const tr = translator("view-ship-roadmap");
+
 // Ship roadmap (Monitor): ship progression lanes for every specialty, who
 // is flying each hull, who is already skill-ready for the next rung, and
 // what corporation industry is building, queuing or short of. Server-wide
@@ -27,7 +31,7 @@ let escapeBound = false;
 
 function shipImg(typeID, size = 64) {
   const id = Math.trunc(Number(typeID) || 0);
-  if (id <= 0) return `<span class="ph" style="width:100%;height:100%;font-size:10px">HULL</span>`;
+  if (id <= 0) return `<span class="ph" style="width:100%;height:100%;font-size:10px">${tr("HULL")}</span>`;
   return `<img src="/api/ship-render?typeID=${id}&amp;size=${size}" alt="" loading="lazy" data-ship-img>`;
 }
 
@@ -52,33 +56,33 @@ function nodeHtml(node, compact = false) {
   const readyPct = node.pilots > 0 ? Math.min(100, Math.round((node.readyForNext * 100) / node.pilots)) : 0;
   const trainPct = node.pilots > 0 ? 100 - readyPct : 0;
   const readyHtml = node.apex
-    ? `<span class="sn-ready apex" title="Top hull on this line">★ Top hull</span>`
-    : `<span class="sn-ready${node.readyForNext === 0 ? " zero" : ""}" title="Pilots on this hull who already meet every skill for the next rung">↑ ${num(node.readyForNext)} ready</span>`;
+    ? `<span class="sn-ready apex" title="${tr("Top hull on this line")}">${tr("★ Top hull")}</span>`
+    : `<span class="sn-ready${node.readyForNext === 0 ? " zero" : ""}" title="${tr("Pilots on this hull who already meet every skill for the next rung")}">${tr("↑ {0} ready", num(node.readyForNext))}</span>`;
   const shortCell = node.shortage > 0
-    ? `<div class="sup-cell on-short" title="Hull demand minus HQ stock and hulls in production"><span>Short</span><b>-${num(node.shortage)}</b></div>`
-    : `<div class="sup-cell on-ok" title="Packaged hulls in the corporation hangars"><span>Stock</span><b>${num(node.stock)}</b></div>`;
+    ? `<div class="sup-cell on-short" title="${tr("Hull demand minus HQ stock and hulls in production")}"><span>${tr("Short")}</span><b>-${num(node.shortage)}</b></div>`
+    : `<div class="sup-cell on-ok" title="${tr("Packaged hulls in the corporation hangars")}"><span>${tr("Stock")}</span><b>${num(node.stock)}</b></div>`;
   const missHtml = node.doctrineMiss && node.doctrineMiss.locked
-    ? `<div class="miss-banner" title="Three or more pilots missed this hull on the market within 12 hours; doctrine buying is paused"><span>Market miss lock (12h)</span><b>${num(node.doctrineMiss.count)}×</b></div>`
+    ? `<div class="miss-banner" title="${tr("Three or more pilots missed this hull on the market within 12 hours; doctrine buying is paused")}"><span>${tr("Market miss lock (12h)")}</span><b>${num(node.doctrineMiss.count)}×</b></div>`
     : "";
   const gateHtml = node.gate
-    ? `<div class="gate-banner${node.gateBlocked ? " blocked" : ""}" title="Capital gate">${esc(node.gate)}${node.gateBlocked ? " · blocked here" : ""}</div>`
+    ? `<div class="gate-banner${node.gateBlocked ? " blocked" : ""}" title="${tr("Capital gate")}">${esc(node.gate)}${node.gateBlocked ? (" " + tr("· blocked here")) : ""}</div>`
     : "";
   const sub = [node.classLabel || "", node.minBalance > 0 ? isk(node.minBalance) : ""].filter(Boolean).join(" · ");
-  return `<button type="button" class="ship-node${compact ? " compact" : ""}${selectedKey === node.key ? " selected" : ""}${node.shortage > 0 ? " has-shortage" : ""}${node.inProduction > 0 ? " has-production" : ""}${pass ? "" : " dimmed"}" data-ship-key="${esc(node.key)}" aria-label="${esc(node.name)} details">
+  return `<button type="button" class="ship-node${compact ? " compact" : ""}${selectedKey === node.key ? " selected" : ""}${node.shortage > 0 ? " has-shortage" : ""}${node.inProduction > 0 ? " has-production" : ""}${pass ? "" : " dimmed"}" data-ship-key="${esc(node.key)}" aria-label="${tr("{0} details", esc(node.name))}">
     <div class="sn-head">
       <span class="sn-icon-wrap">${shipImg(node.typeID, 64)}${techBadge(node.tech)}</span>
       <span class="sn-title"><strong title="${esc(node.name)}">${esc(node.name)}</strong>${sub ? `<small>${esc(sub)}</small>` : ""}</span>
     </div>
     <div class="sn-pilots">
       <div class="sn-pilot-nums">
-        <span class="sn-flying" title="Pilots currently flying this hull"><b>${num(node.pilots)}</b>flying</span>
+        <span class="sn-flying" title="${tr("Pilots currently flying this hull")}"><b>${num(node.pilots)}</b>${tr("flying")}</span>
         ${readyHtml}
       </div>
-      <div class="sn-prog" title="${readyPct}% skill-ready for the next rung"><span class="sn-prog-ready" style="width:${readyPct}%"></span><span class="sn-prog-train" style="width:${trainPct}%"></span></div>
+      <div class="sn-prog" title="${tr("{0}% skill-ready for the next rung", readyPct)}"><span class="sn-prog-ready" style="width:${readyPct}%"></span><span class="sn-prog-train" style="width:${trainPct}%"></span></div>
     </div>
     <div class="sn-supply">
-      <div class="sup-cell${node.inProduction > 0 ? " on-build" : ""}" title="Hulls in running or claimed factory jobs"><span>Build</span><b>${num(node.inProduction)}</b></div>
-      <div class="sup-cell${node.queued > 0 ? " on-queue" : ""}" title="Hulls waiting in the build queue"><span>Queue</span><b>${num(node.queued)}</b></div>
+      <div class="sup-cell${node.inProduction > 0 ? " on-build" : ""}" title="${tr("Hulls in running or claimed factory jobs")}"><span>${tr("Build")}</span><b>${num(node.inProduction)}</b></div>
+      <div class="sup-cell${node.queued > 0 ? " on-queue" : ""}" title="${tr("Hulls waiting in the build queue")}"><span>${tr("Queue")}</span><b>${num(node.queued)}</b></div>
       ${shortCell}
     </div>
     ${missHtml}${gateHtml}
@@ -87,7 +91,7 @@ function nodeHtml(node, compact = false) {
 
 function arrowHtml(ready) {
   const active = ready > 0;
-  return `<div class="rung-arrow${active ? " active-flow" : ""}" title="${active ? `${num(ready)} pilot(s) skill-ready for the next hull` : "No pilots skill-ready yet"}">
+  return `<div class="rung-arrow${active ? " active-flow" : ""}" title="${active ? tr("{0} pilot(s) skill-ready for the next hull", num(ready)) : tr("No pilots skill-ready yet")}">
     <span class="flow-pill${active ? " has-ready" : ""}">↑ ${num(ready)}</span>
     <div class="rung-arrow-line">${icon("chevron-right", { size: 16 })}</div>
   </div>`;
@@ -131,10 +135,10 @@ function laneHtml(lane) {
         ${lane.subtitle ? `<div class="lane-sub mt-4">${esc(lane.subtitle)}</div>` : ""}
       </div>
       <div class="lane-stats-inline">
-        <span>Pilots <b>${num(totals.pilots)}</b></span>
-        <span>Skill-ready <b style="color:var(--accent)">${num(totals.ready)}</b></span>
-        <span>Build/Queue <b style="color:var(--good)">${num(totals.build)}</b> / <b>${num(totals.queue)}</b></span>
-        ${totals.short > 0 ? `<span>Shortage <b style="color:var(--bad-text)">-${num(totals.short)}</b></span>` : ""}
+        <span>${tr("Pilots")} <b>${num(totals.pilots)}</b></span>
+        <span>${tr("Skill-ready")} <b style="color:var(--accent)">${num(totals.ready)}</b></span>
+        <span>${tr("Build/Queue")} <b style="color:var(--good)">${num(totals.build)}</b> / <b>${num(totals.queue)}</b></span>
+        ${totals.short > 0 ? `<span>${tr("Shortage")} <b style="color:var(--bad-text)">-${num(totals.short)}</b></span>` : ""}
       </div>
     </div>
     <div class="roadmap-track">${parts.join("")}</div>
@@ -158,7 +162,7 @@ function treeHtml(spec) {
   return `<div class="lane-row">
     <div class="lane-meta">
       <div>
-        <div class="lane-title"><span class="lane-tag">BRANCHING TREE</span><span>${esc(tree.title)}</span></div>
+        <div class="lane-title"><span class="lane-tag">${tr("BRANCHING TREE")}</span><span>${esc(tree.title)}</span></div>
         ${tree.subtitle ? `<div class="lane-sub mt-4">${esc(tree.subtitle)}</div>` : ""}
       </div>
     </div>
@@ -180,15 +184,15 @@ function specHtml(spec) {
     <div class="spec-head">
       <div class="spec-head-left">
         <span class="spec-badge-icon">${icon(spec.icon || "ship", { size: 19 })}</span>
-        <div><h2>${esc(spec.label)}</h2>${spec.description ? `<p>${esc(spec.description)}</p>` : ""}</div>
+        <div><h2>${esc(enumText(spec.label))}</h2>${spec.description ? `<p>${esc(spec.description)}</p>` : ""}</div>
       </div>
       <div class="spec-kpis">
-        <span class="pill">${icon("users", { size: 14 })} ${num(totals.pilots)} pilots</span>
-        <span class="pill" style="color:var(--accent);border-color:var(--accent-line)">${icon("upgrade", { size: 14 })} ${num(totals.readyForNext)} skill-ready</span>
-        <span class="pill good">${icon("briefcase", { size: 14 })} ${num(totals.inProduction)} building · ${num(totals.queued)} queued</span>
+        <span class="pill">${tr("{0} {1} pilots", icon("users", { size: 14 }), num(totals.pilots))}</span>
+        <span class="pill" style="color:var(--accent);border-color:var(--accent-line)">${tr("{0} {1} skill-ready", icon("upgrade", { size: 14 }), num(totals.readyForNext))}</span>
+        <span class="pill good">${tr("{0} {1} building · {2} queued", icon("briefcase", { size: 14 }), num(totals.inProduction), num(totals.queued))}</span>
         ${totals.shortage > 0
-          ? `<span class="pill bad">${icon("alert", { size: 14 })} -${num(totals.shortage)} short</span>`
-          : `<span class="pill">${icon("check", { size: 14 })} Stock OK</span>`}
+          ? `<span class="pill bad">${tr("{0} -{1} short", icon("alert", { size: 14 }), num(totals.shortage))}</span>`
+          : `<span class="pill">${tr("{0} Stock OK", icon("check", { size: 14 }))}</span>`}
       </div>
     </div>
     <div class="lanes-wrap">${treeHtml(spec)}${(spec.lanes || []).map(laneHtml).join("")}</div>
@@ -203,14 +207,14 @@ function corpStripHtml() {
       <div class="corp-card-top">${emblem}<div class="corp-card-title"><strong>${esc(title)}</strong><small>${esc(sub)}</small></div></div>
       <div class="corp-card-metrics">${metrics}</div>
     </button>`;
-  const metrics = (entry) => `<span><b>${num(entry.pilots)}</b> pilots</span>
-    <span class="m-ready"><b>↑${num(entry.readyForNext)}</b> ready</span>
+  const metrics = (entry) => `<span><b>${num(entry.pilots)}</b> ${tr("pilots")}</span>
+    <span class="m-ready"><b>↑${num(entry.readyForNext)}</b> ${tr("ready")}</span>
     <span class="m-build"><b>${num(entry.inProduction)}</b>/${num(entry.queued)}</span>
     ${entry.shortage > 0 ? `<span class="m-short"><b>-${num(entry.shortage)}</b></span>` : `<span>OK</span>`}`;
-  return `<div class="corp-strip" role="tablist" aria-label="Scope selector">
-    ${card(0, "All server", `${corps.length} corporations · every specialization`, metrics(totals), `<span class="corp-emblem">ALL</span>`)}
+  return `<div class="corp-strip" role="tablist" aria-label="${tr("Scope selector")}">
+    ${card(0, tr("All server"), tr("{0} corporations · every specialization", corps.length), metrics(totals), `<span class="corp-emblem">${tr("ALL")}</span>`)}
     ${corps.map((corp) => card(corp.corporationID, corp.corporationName,
-      [corp.specialtyLabel, corp.hqName].filter(Boolean).join(" · ") || corp.ticker || "",
+      [enumText(corp.specialtyLabel), corp.hqName].filter(Boolean).join(" · ") || corp.ticker || "",
       metrics(corp),
       corpLogo(corp.corporationID, 32) || `<span class="corp-emblem">${esc(corp.ticker || "—")}</span>`)).join("")}
   </div>`;
@@ -222,21 +226,21 @@ function corpMatrixHtml() {
     const readyPct = corp.pilots > 0 ? Math.round((corp.readyForNext * 100) / corp.pilots) : 0;
     const top = corp.topBottleneck;
     return `<tr class="clickable" data-select-corp="${corp.corporationID}" tabindex="0">
-      <td><div class="corp-name">${corpLogo(corp.corporationID, 32) || `<span class="corp-emblem">${esc(corp.ticker || "—")}</span>`}<div><strong>${esc(corp.corporationName)}</strong><span class="sub">${esc([corp.specialtyLabel, corp.hqName].filter(Boolean).join(" · "))}</span></div></div></td>
-      <td>${corp.shipStyle ? `<span class="state working">${esc(corp.shipStyle)}</span>` : `<span class="muted small">Standard doctrines</span>`}</td>
+      <td><div class="corp-name">${corpLogo(corp.corporationID, 32) || `<span class="corp-emblem">${esc(corp.ticker || "—")}</span>`}<div><strong>${esc(corp.corporationName)}</strong><span class="sub">${esc([enumText(corp.specialtyLabel), corp.hqName].filter(Boolean).join(" · "))}</span></div></div></td>
+      <td>${corp.shipStyle ? `<span class="state working">${esc(corp.shipStyle)}</span>` : `<span class="muted small">${tr("Standard doctrines")}</span>`}</td>
       <td class="num"><strong>${num(corp.pilots)}</strong></td>
       <td class="num" style="color:var(--accent)"><strong>${num(corp.readyForNext)}</strong> <span class="muted small">(${readyPct}%)</span></td>
       <td class="num" style="color:var(--good)"><strong>${num(corp.inProduction)}</strong></td>
       <td class="num"><strong>${num(corp.queued)}</strong></td>
-      <td class="num">${corp.shortage > 0 ? `<span class="pill bad" style="padding:1px 7px">-${num(corp.shortage)} (${num(corp.shortageHulls)} hulls)</span>` : `<span class="state good">OK</span>`}</td>
+      <td class="num">${corp.shortage > 0 ? `<span class="pill bad" style="padding:1px 7px">${tr("-{0} ({1} hulls)", num(corp.shortage), num(corp.shortageHulls))}</span>` : `<span class="state good">OK</span>`}</td>
       <td>${top ? `<span class="kill-ship">${shipImg(top.typeID, 32)}<span>${esc(top.name)} (-${num(top.shortage)})</span></span>` : `<span class="muted">—</span>`}</td>
     </tr>`;
   }).join("");
   return `<div class="panel">
-    <div class="panel-head"><div><h2>${icon("corporations")}Per-corporation roadmap &amp; supply breakdown (click a row to inspect)</h2>
-    <p>Pilots on ladders, skill-ready upgrades, active factory builds, queued hulls and HQ stock deficits across every corporation.</p></div></div>
+    <div class="panel-head"><div><h2>${tr("{0}Per-corporation roadmap &amp; supply breakdown (click a row to inspect)", icon("corporations"))}</h2>
+    <p>${tr("Pilots on ladders, skill-ready upgrades, active factory builds, queued hulls and HQ stock deficits across every corporation.")}</p></div></div>
     <div class="panel-body"><div class="table-wrap"><table>
-      <thead><tr><th>Corporation</th><th>Ship style</th><th class="num">On hulls</th><th class="num">Skill-ready</th><th class="num">Building</th><th class="num">Queued</th><th class="num">Shortage</th><th>Top bottleneck</th></tr></thead>
+      <thead><tr><th>${tr("Corporation")}</th><th>${tr("Ship style")}</th><th class="num">${tr("On hulls")}</th><th class="num">${tr("Skill-ready")}</th><th class="num">${tr("Building")}</th><th class="num">${tr("Queued")}</th><th class="num">${tr("Shortage")}</th><th>${tr("Top bottleneck")}</th></tr></thead>
       <tbody>${rows}</tbody></table></div></div>
   </div>`;
 }
@@ -245,10 +249,10 @@ function unmappedHtml() {
   const totals = data.totals;
   if (!totals.unmappedPilots || !(data.unmappedHulls || []).length) return "";
   const rows = data.unmappedHulls.map((hull) =>
-    `<span class="pill" title="Type ${esc(hull.typeID)}">${esc(hull.name)} × ${num(hull.pilots)}</span>`).join(" ");
+    `<span class="pill" title="${tr("Type {0}", esc(hull.typeID))}">${esc(hull.name)} × ${num(hull.pilots)}</span>`).join(" ");
   return `<div class="panel">
-    <div class="panel-head"><div><h2>${icon("info")}Other hulls not on a roadmap lane</h2>
-    <p>${num(totals.unmappedPilots)} pilot(s) fly catalog, starter or escape hulls that are not a named node above. They are counted here so the roster reconciles.</p></div></div>
+    <div class="panel-head"><div><h2>${tr("{0}Other hulls not on a roadmap lane", icon("info"))}</h2>
+    <p>${tr("{0} pilot(s) fly catalog, starter or escape hulls that are not a named node above. They are counted here so the roster reconciles.", num(totals.unmappedPilots))}</p></div></div>
     <div class="panel-body">${rows}</div>
   </div>`;
 }
@@ -256,10 +260,10 @@ function unmappedHtml() {
 function verdictFor() {
   const totals = data.totals;
   const kind = totals.lockedHulls > 0 || totals.shortage > 0 ? "warn" : "good";
-  const title = `${num(totals.readyForNext)} pilots are skill-ready for their next hull; ${num(totals.inProduction)} hulls building, ${num(totals.queued)} queued, and ${num(totals.shortage)} short across ${num(totals.shortageHulls)} hull(s)`;
+  const title = tr("{0} pilots are skill-ready for their next hull; {1} hulls building, {2} queued, and {3} short across {4} hull(s)", num(totals.readyForNext), num(totals.inProduction), num(totals.queued), num(totals.shortage), num(totals.shortageHulls));
   const text = totals.lockedHulls > 0
-    ? `${num(totals.lockedHulls)} hull(s) sit in the 12-hour doctrine-miss lock after three or more pilots failed to buy them on the market. Click a red hull card and queue corporation production.`
-    : "Pilots with the skills, the ISK and a hull in stock promote automatically on their next docked cycle; click any hull card to inspect readiness blockers or queue builds.";
+    ? tr("{0} hull(s) sit in the 12-hour doctrine-miss lock after three or more pilots failed to buy them on the market. Click a red hull card and queue corporation production.", num(totals.lockedHulls))
+    : tr("Pilots with the skills, the ISK and a hull in stock promote automatically on their next docked cycle; click any hull card to inspect readiness blockers or queue builds.");
   return verdict(kind, title, text);
 }
 
@@ -271,51 +275,51 @@ function paint() {
   if (specFilter !== "all" && !specs.some((spec) => spec.id === specFilter)) specFilter = "all";
   if (ctxRef && typeof ctxRef.setCrumbs === "function") {
     ctxRef.setCrumbs([
-      { label: "Ship roadmap", href: "#ship-roadmap" },
+      { label: tr("Ship roadmap"), href: "#ship-roadmap" },
       ...(corporationID && data.scope && data.scope.corporationName
         ? [{ label: data.scope.ticker ? `${data.scope.corporationName} [${data.scope.ticker}]` : data.scope.corporationName }] : []),
     ]);
   }
-  const corpOptions = [`<option value="0"${corporationID === 0 ? " selected" : ""}>All server (${num(corps.length)} corporations)</option>`,
+  const corpOptions = [`<option value="0"${corporationID === 0 ? " selected" : ""}>${tr("All server ({0} corporations)", num(corps.length))}</option>`,
     ...corps.map((corp) => `<option value="${corp.corporationID}"${corp.corporationID === corporationID ? " selected" : ""}>[${esc(corp.ticker)}] ${esc(corp.corporationName)} (${num(corp.pilots)})</option>`)].join("");
-  const head = pageHead("ship", "Ship roadmap",
+  const head = pageHead("ship", tr("Ship roadmap"),
     corporationID && data.scope && data.scope.corporationName
-      ? `${data.scope.corporationName}${data.scope.ticker ? ` [${data.scope.ticker}]` : ""} · ship progression, skill readiness, builds and shortages`
-      : "Server-wide and per-corporation ship progression trees, skill-ready pilots, factory builds, queues and hull shortages.",
-    `<span class="head-actions"><select class="field minw-260" id="roadmap-corp-select" aria-label="Scope">${corpOptions}</select>${devToggle(prefs().developer)}</span>`);
+      ? tr("{0}{1} · ship progression, skill readiness, builds and shortages", data.scope.corporationName, data.scope.ticker ? ` [${data.scope.ticker}]` : "")
+      : tr("Server-wide and per-corporation ship progression trees, skill-ready pilots, factory builds, queues and hull shortages."),
+    `<span class="head-actions"><select class="field minw-260" id="roadmap-corp-select" aria-label="${tr("Scope")}">${corpOptions}</select>${devToggle(prefs().developer)}</span>`);
   const readyPct = totals.pilots > 0 ? Math.round((totals.readyForNext * 100) / totals.pilots) : 0;
   const statsHtml = `<div class="stats">
-    ${stat("Pilots on hulls", num(totals.pilots), corporationID ? "This corporation's roster on roadmap hulls" : `Across ${num(corps.length)} corporations · ${num(totals.unmappedPilots)} off-ladder`, "", "users")}
-    ${stat("Skill-ready for next", num(totals.readyForNext), `${readyPct}% meet every skill for the next rung`, "violet", "upgrade")}
-    ${stat("In production", num(totals.inProduction), "Running or claimed factory jobs", "green", "briefcase")}
-    ${stat("In build queue", num(totals.queued), "Build queue plus planned jobs", "amber", "clock")}
-    ${stat("Hull shortages", totals.shortage > 0 ? `-${num(totals.shortage)}` : "0", `${num(totals.shortageHulls)} hulls short · ${num(totals.lockedHulls)} doctrine-miss locked`, "red", "alert")}
+    ${stat(tr("Pilots on hulls"), num(totals.pilots), corporationID ? tr("This corporation's roster on roadmap hulls") : tr("Across {0} corporations · {1} off-ladder", num(corps.length), num(totals.unmappedPilots)), "", "users")}
+    ${stat(tr("Skill-ready for next"), num(totals.readyForNext), tr("{0}% meet every skill for the next rung", readyPct), "violet", "upgrade")}
+    ${stat(tr("In production"), num(totals.inProduction), tr("Running or claimed factory jobs"), "green", "briefcase")}
+    ${stat(tr("In build queue"), num(totals.queued), tr("Build queue plus planned jobs"), "amber", "clock")}
+    ${stat(tr("Hull shortages"), totals.shortage > 0 ? `-${num(totals.shortage)}` : "0", tr("{0} hulls short · {1} doctrine-miss locked", num(totals.shortageHulls), num(totals.lockedHulls)), "red", "alert")}
   </div>`;
   const tabsHtml = `<div class="roadmap-controls">
-    <nav class="tabs" aria-label="Specializations">
-      <button type="button" data-spec="all" class="${specFilter === "all" ? "active" : ""}">${icon("layers", { size: 15 })}<span>All</span><span class="tab-count">${num(totals.pilots)}</span></button>
-      ${specs.map((spec) => `<button type="button" data-spec="${esc(spec.id)}" class="${specFilter === spec.id ? "active" : ""}">${icon(spec.icon || "ship", { size: 15 })}<span>${esc(spec.label)}</span><span class="tab-count">${num((spec.totals || {}).pilots || 0)}</span></button>`).join("")}
+    <nav class="tabs" aria-label="${tr("Specializations")}">
+      <button type="button" data-spec="all" class="${specFilter === "all" ? "active" : ""}">${icon("layers", { size: 15 })}<span>${tr("All")}</span><span class="tab-count">${num(totals.pilots)}</span></button>
+      ${specs.map((spec) => `<button type="button" data-spec="${esc(spec.id)}" class="${specFilter === spec.id ? "active" : ""}">${icon(spec.icon || "ship", { size: 15 })}<span>${esc(enumText(spec.label))}</span><span class="tab-count">${num((spec.totals || {}).pilots || 0)}</span></button>`).join("")}
     </nav>
-    <div class="chips" role="group" aria-label="Node filters">
-      <button type="button" class="chip${nodeFilter === "all" ? " on" : ""}" data-filter="all">All hulls</button>
-      <button type="button" class="chip${nodeFilter === "ready" ? " on" : ""}" data-filter="ready">↑ Skill-ready &gt; 0</button>
-      <button type="button" class="chip${nodeFilter === "industry" ? " on" : ""}" data-filter="industry">Building / Queued</button>
-      <button type="button" class="chip${nodeFilter === "shortage" ? " on" : ""}" data-filter="shortage">Shortage only</button>
+    <div class="chips" role="group" aria-label="${tr("Node filters")}">
+      <button type="button" class="chip${nodeFilter === "all" ? " on" : ""}" data-filter="all">${tr("All hulls")}</button>
+      <button type="button" class="chip${nodeFilter === "ready" ? " on" : ""}" data-filter="ready">${tr("↑ Skill-ready &gt; 0")}</button>
+      <button type="button" class="chip${nodeFilter === "industry" ? " on" : ""}" data-filter="industry">${tr("Building / Queued")}</button>
+      <button type="button" class="chip${nodeFilter === "shortage" ? " on" : ""}" data-filter="shortage">${tr("Shortage only")}</button>
     </div>
-    <input class="field roadmap-search" id="roadmap-search" type="search" placeholder="Filter ship or doctrine…" value="${esc(searchText)}" aria-label="Filter ship or doctrine">
+    <input class="field roadmap-search" id="roadmap-search" type="search" placeholder="${tr("Filter ship or doctrine…")}" value="${esc(searchText)}" aria-label="${tr("Filter ship or doctrine")}">
   </div>`;
   const legendHtml = `<div class="roadmap-legend-bar">
-    <strong style="color:var(--text-2)">Node legend:</strong>
-    <span class="lg-item"><span class="lg-dot" style="background:var(--text)"></span>Flying = pilots currently in hull</span>
-    <span class="lg-item"><span class="lg-dot" style="background:var(--accent)"></span>↑ Ready = already trained for the next rung</span>
-    <span class="lg-item"><span class="lg-dot" style="background:var(--good)"></span>Build = active factory runs</span>
-    <span class="lg-item"><span class="lg-dot" style="background:var(--violet)"></span>Queue = build queue + planned jobs</span>
-    <span class="lg-item"><span class="lg-dot" style="background:var(--bad)"></span>Short = HQ stock deficit / 12h market miss</span>
+    <strong style="color:var(--text-2)">${tr("Node legend:")}</strong>
+    <span class="lg-item"><span class="lg-dot" style="background:var(--text)"></span>${tr("Flying = pilots currently in hull")}</span>
+    <span class="lg-item"><span class="lg-dot" style="background:var(--accent)"></span>${tr("↑ Ready = already trained for the next rung")}</span>
+    <span class="lg-item"><span class="lg-dot" style="background:var(--good)"></span>${tr("Build = active factory runs")}</span>
+    <span class="lg-item"><span class="lg-dot" style="background:var(--violet)"></span>${tr("Queue = build queue + planned jobs")}</span>
+    <span class="lg-item"><span class="lg-dot" style="background:var(--bad)"></span>${tr("Short = HQ stock deficit / 12h market miss")}</span>
   </div>`;
   const visibleSpecs = specFilter === "all" ? specs : specs.filter((spec) => spec.id === specFilter);
   const html = `${head}${corpStripHtml()}${verdictFor()}${statsHtml}${tabsHtml}${legendHtml}
     ${visibleSpecs.map(specHtml).join("")}${corpMatrixHtml()}${unmappedHtml()}
-    ${prefs().developer ? devBlock("Ship roadmap snapshot", data) : ""}`;
+    ${prefs().developer ? devBlock(tr("Ship roadmap snapshot"), data) : ""}`;
   replaceKeepingFocus($("view"), html);
   bindViewEvents();
   bindImageFallback();
@@ -326,24 +330,24 @@ function fittingGroupHtml(label, items, withKind = false) {
   const total = (items || []).reduce((sum, item) => sum + (Number(item.count) || 0), 0);
   const body = (items || []).length
     ? `<div class="chips">${items.map((item) =>
-        `<span class="chip" title="Type ${esc(item.typeID)}">${esc(item.name)} ×${num(item.count)}${withKind && item.kind && item.kind !== "drone" ? ` <span class="muted">${esc(item.kind)}</span>` : ""}</span>`).join("")}</div>`
-    : `<p class="muted small">None fitted</p>`;
+        `<span class="chip" title="${tr("Type {0}", esc(item.typeID))}">${esc(item.name)} ×${num(item.count)}${withKind && item.kind && item.kind !== "drone" ? ` <span class="muted">${esc(item.kind)}</span>` : ""}</span>`).join("")}</div>`
+    : `<p class="muted small">${tr("None fitted")}</p>`;
   return `<div class="fit-group"><div class="fit-group-label">${esc(label)} <span class="muted">· ${num(total)}</span></div>${body}</div>`;
 }
 
 function fittingHtml(fitting) {
-  if (!fitting) return `<p class="muted">No fitting template recorded for this hull.</p>`;
+  if (!fitting) return `<p class="muted">${tr("No fitting template recorded for this hull.")}</p>`;
   const groups = [
-    fittingGroupHtml("High slots", fitting.high),
-    fittingGroupHtml("Mid slots", fitting.med),
-    fittingGroupHtml("Low slots", fitting.low),
-    fittingGroupHtml("Rigs", fitting.rig),
-    fittingGroupHtml("Drones & cargo", fitting.drones, true),
+    fittingGroupHtml(tr("High slots"), fitting.high),
+    fittingGroupHtml(tr("Mid slots"), fitting.med),
+    fittingGroupHtml(tr("Low slots"), fitting.low),
+    fittingGroupHtml(tr("Rigs"), fitting.rig),
+    fittingGroupHtml(tr("Drones & cargo"), fitting.drones, true),
   ];
-  if ((fitting.subsystem || []).length) groups.push(fittingGroupHtml("Subsystems", fitting.subsystem));
-  if ((fitting.service || []).length) groups.push(fittingGroupHtml("Services", fitting.service));
+  if ((fitting.subsystem || []).length) groups.push(fittingGroupHtml(tr("Subsystems"), fitting.subsystem));
+  if ((fitting.service || []).length) groups.push(fittingGroupHtml(tr("Services"), fitting.service));
   const any = [...(fitting.high || []), ...(fitting.med || []), ...(fitting.low || []), ...(fitting.rig || []), ...(fitting.drones || [])].length;
-  return any ? groups.join("") : `<p class="muted">No fitting template recorded for this hull.</p>`;
+  return any ? groups.join("") : `<p class="muted">${tr("No fitting template recorded for this hull.")}</p>`;
 }
 
 function findNode(key) {
@@ -411,7 +415,7 @@ function renderDrawer() {
       || (busiest && busiest.corporationID) || corpOptions[0].corporationID;
   }
   const corpSelect = corporationID === 0
-    ? `<select class="field" id="roadmap-queue-corp" aria-label="Corporation">${corpOptions.map((corp) =>
+    ? `<select class="field" id="roadmap-queue-corp" aria-label="${tr("Corporation")}">${corpOptions.map((corp) =>
         `<option value="${corp.corporationID}"${corp.corporationID === defaultCorp ? " selected" : ""}>[${esc(corp.ticker)}] ${esc(corp.corporationName)}</option>`).join("")}</select>`
     : "";
   const corpRows = node.byCorporation.map((row) => `<tr>
@@ -423,10 +427,10 @@ function renderDrawer() {
     <td class="num">${row.shortage > 0 ? `<span style="color:var(--bad-text);font-weight:600">-${num(row.shortage)}</span>` : `<span class="muted">${num(row.stock)}</span>`}</td>
   </tr>`).join("");
   root.innerHTML = `<div class="drawer-backdrop" data-roadmap-close></div>
-    <aside class="drawer" role="dialog" tabindex="-1" aria-label="${esc(node.name)} details">
+    <aside class="drawer" role="dialog" tabindex="-1" aria-label="${tr("{0} details", esc(node.name))}">
       <div class="drawer-head">
-        <strong>${esc(spec.label)} · ${esc(laneTitle)}</strong>
-        <button type="button" class="close" data-roadmap-close aria-label="Close">${icon("close", { size: 18 })}</button>
+        <strong>${esc(enumText(spec.label))} · ${esc(laneTitle)}</strong>
+        <button type="button" class="close" data-roadmap-close aria-label="${tr("Close")}">${icon("close", { size: 18 })}</button>
       </div>
       <div class="drawer-ship-hero">
         <span class="sn-icon-wrap" style="width:72px;height:72px;flex-basis:72px">${shipImg(node.typeID, 128).replace("<img ", '<img class="ship-big-icon" ')}${techBadge(node.tech)}</span>
@@ -434,50 +438,50 @@ function renderDrawer() {
           <h2>${esc(node.name)}</h2>
           <div class="handle">${esc(node.classLabel || "")} · TypeID <span class="mono">${esc(node.typeID)}</span></div>
           <div class="profile-line mt-6">
-            ${node.minBalance > 0 ? `<span>Min wallet: <strong>${esc(isk(node.minBalance))}</strong></span>` : ""}
-            ${node.nextHullLabel ? `<span>Next: <strong style="color:var(--accent)">${esc(node.nextHullLabel)}</strong></span>` : `<span><strong style="color:var(--violet)">★ Top of line</strong></span>`}
+            ${node.minBalance > 0 ? `<span>${tr("Min wallet:")} <strong>${esc(isk(node.minBalance))}</strong></span>` : ""}
+            ${node.nextHullLabel ? `<span>${tr("Next:")} <strong style="color:var(--accent)">${esc(node.nextHullLabel)}</strong></span>` : `<span><strong style="color:var(--violet)">${tr("★ Top of line")}</strong></span>`}
           </div>
-          ${node.gate ? `<div class="gate-banner${node.gateBlocked ? " blocked" : ""} mt-6" title="Capital gate">${esc(node.gate)}${node.gateBlocked ? " · blocked for this corporation" : ""}</div>` : ""}
-          ${node.sharedHull ? `<p class="muted small mt-6">This hull appears on more than one lane; its pilots are counted once, on the lane matching their specialty.</p>` : ""}
+          ${node.gate ? `<div class="gate-banner${node.gateBlocked ? " blocked" : ""} mt-6" title="${tr("Capital gate")}">${esc(node.gate)}${node.gateBlocked ? (" " + tr("· blocked for this corporation")) : ""}</div>` : ""}
+          ${node.sharedHull ? `<p class="muted small mt-6">${tr("This hull appears on more than one lane; its pilots are counted once, on the lane matching their specialty.")}</p>` : ""}
         </div>
       </div>
       <section>
-        <h3>${icon("cpu", { size: 15 })}Fitting template · T1 standard</h3>
+        <h3>${tr("{0}Fitting template · T1 standard", icon("cpu", { size: 15 }))}</h3>
         ${fittingHtml(node.fitting)}
       </section>
       <section>
-        <h3>${icon("users", { size: 15 })}Pilot &amp; next-rung skill readiness</h3>
+        <h3>${tr("{0}Pilot &amp; next-rung skill readiness", icon("users", { size: 15 }))}</h3>
         <div class="drawer-kpi-grid">
-          <div class="drawer-kpi"><small>Flying this hull</small><b>${num(node.pilots)}</b></div>
-          <div class="drawer-kpi"><small>Skill-ready → Next</small><b style="color:var(--accent)">${node.apex ? "—" : num(node.readyForNext)}</b></div>
-          <div class="drawer-kpi"><small>Still training</small><b>${stillTraining === null ? "—" : num(stillTraining)}</b></div>
+          <div class="drawer-kpi"><small>${tr("Flying this hull")}</small><b>${num(node.pilots)}</b></div>
+          <div class="drawer-kpi"><small>${tr("Skill-ready → Next")}</small><b style="color:var(--accent)">${node.apex ? "—" : num(node.readyForNext)}</b></div>
+          <div class="drawer-kpi"><small>${tr("Still training")}</small><b>${stillTraining === null ? "—" : num(stillTraining)}</b></div>
         </div>
         ${!node.apex ? `<div class="detail-grid mt-10">
-          <div class="detail-row"><span>Upgrading right now</span><strong style="color:var(--good)">${num(readiness.upgradingNow)} pilots</strong></div>
-          <div class="detail-row"><span>Ready, saving the ISK reserve</span><strong>${num(readiness.waitingIsk)} pilots</strong></div>
-          <div class="detail-row"><span>Ready, waiting on a hull</span><strong style="color:${readiness.waitingHull ? "var(--bad-text)" : "var(--muted)"}">${num(readiness.waitingHull)} pilots</strong></div>
-        </div>` : `<p class="muted mt-6">Top hull of this line: no next rung to train for.</p>`}
+          <div class="detail-row"><span>${tr("Upgrading right now")}</span><strong style="color:var(--good)">${tr("{0} pilots", num(readiness.upgradingNow))}</strong></div>
+          <div class="detail-row"><span>${tr("Ready, saving the ISK reserve")}</span><strong>${tr("{0} pilots", num(readiness.waitingIsk))}</strong></div>
+          <div class="detail-row"><span>${tr("Ready, waiting on a hull")}</span><strong style="color:${readiness.waitingHull ? "var(--bad-text)" : "var(--muted)"}">${tr("{0} pilots", num(readiness.waitingHull))}</strong></div>
+        </div>` : `<p class="muted mt-6">${tr("Top hull of this line: no next rung to train for.")}</p>`}
       </section>
       <section>
-        <h3>${icon("briefcase", { size: 15 })}Production, queue &amp; shortage</h3>
+        <h3>${tr("{0}Production, queue &amp; shortage", icon("briefcase", { size: 15 }))}</h3>
         <div class="drawer-kpi-grid">
-          <div class="drawer-kpi"><small>In production</small><b style="color:var(--good)">${num(node.inProduction)}</b></div>
-          <div class="drawer-kpi"><small>In build queue</small><b style="color:var(--violet)">${num(node.queued)}</b></div>
-          <div class="drawer-kpi"><small>${node.shortage > 0 ? "Shortage" : "HQ stock"}</small><b style="color:${node.shortage > 0 ? "var(--bad-text)" : "var(--text)"}">${node.shortage > 0 ? `-${num(node.shortage)}` : num(node.stock)}</b></div>
+          <div class="drawer-kpi"><small>${tr("In production")}</small><b style="color:var(--good)">${num(node.inProduction)}</b></div>
+          <div class="drawer-kpi"><small>${tr("In build queue")}</small><b style="color:var(--violet)">${num(node.queued)}</b></div>
+          <div class="drawer-kpi"><small>${node.shortage > 0 ? tr("Shortage") : tr("HQ stock")}</small><b style="color:${node.shortage > 0 ? "var(--bad-text)" : "var(--text)"}">${node.shortage > 0 ? `-${num(node.shortage)}` : num(node.stock)}</b></div>
         </div>
-        ${node.doctrineMiss && node.doctrineMiss.locked ? `<div class="notice error mt-10">${icon("alert", { size: 18 })}<div><strong>12h doctrine-miss lock:</strong> ${num(node.doctrineMiss.count)} pilots failed to buy ${esc(node.name)} on the market. Queue corporation production below or wait for a stock haul.</div></div>` : ""}
+        ${node.doctrineMiss && node.doctrineMiss.locked ? `<div class="notice error mt-10">${icon("alert", { size: 18 })}<div><strong>${tr("12h doctrine-miss lock:")}</strong> ${tr("{0} pilots failed to buy {1} on the market. Queue corporation production below or wait for a stock haul.", num(node.doctrineMiss.count), esc(node.name))}</div></div>` : ""}
         <form class="subform" id="roadmap-queue-form">
           ${corpSelect}
-          <input class="field w-60" type="number" name="quantity" min="1" max="1000" value="3" aria-label="Quantity">
-          <button class="btn primary" type="submit">${icon("plus", { size: 15 })}<span>Queue in Industry</span></button>
+          <input class="field w-60" type="number" name="quantity" min="1" max="1000" value="3" aria-label="${tr("Quantity")}">
+          <button class="btn primary" type="submit">${icon("plus", { size: 15 })}<span>${tr("Queue in Industry")}</span></button>
         </form>
-        <p class="muted small mt-6">Adds this hull to the corporation's industry build queue; builders start at the next plan.</p>
+        <p class="muted small mt-6">${tr("Adds this hull to the corporation's industry build queue; builders start at the next plan.")}</p>
       </section>
       <section>
-        <h3>${icon("corporations", { size: 15 })}Per-corporation breakdown</h3>
+        <h3>${tr("{0}Per-corporation breakdown", icon("corporations", { size: 15 }))}</h3>
         <div class="table-wrap"><table>
-          <thead><tr><th>Corp</th><th class="num">Fly</th><th class="num">Ready</th><th class="num">Build</th><th class="num">Queue</th><th class="num">Short/Stk</th></tr></thead>
-          <tbody>${corpRows || `<tr><td colspan="6" class="empty">No corporation has this hull in play</td></tr>`}</tbody>
+          <thead><tr><th>${tr("Corp")}</th><th class="num">${tr("Fly")}</th><th class="num">${tr("Ready")}</th><th class="num">${tr("Build")}</th><th class="num">${tr("Queue")}</th><th class="num">${tr("Short/Stk")}</th></tr></thead>
+          <tbody>${corpRows || `<tr><td colspan="6" class="empty">${tr("No corporation has this hull in play")}</td></tr>`}</tbody>
         </table></div>
       </section>
     </aside>`;
@@ -489,7 +493,7 @@ function renderDrawer() {
       const quantity = Math.min(1000, Math.max(1, Math.trunc(Number(fd.get("quantity")) || 3)));
       const select = corporationID === 0 ? root.querySelector("#roadmap-queue-corp") : null;
       const targetCorp = corporationID > 0 ? corporationID : Number(select && select.value) || defaultCorp;
-      if (!targetCorp) return toast("Pick a corporation first.", "bad");
+      if (!targetCorp) return toast(tr("Pick a corporation first."), "bad");
       const button = form.querySelector("button[type=submit]");
       if (button) button.disabled = true;
       try {
@@ -512,7 +516,7 @@ function bindImageFallback() {
     if (!img || img.tagName !== "IMG" || !img.hasAttribute("data-ship-img")) return;
     const span = document.createElement("span");
     span.className = "ph";
-    span.textContent = "HULL";
+    span.textContent = tr("HULL");
     span.style.width = "100%";
     span.style.height = "100%";
     span.style.fontSize = "10px";
@@ -605,6 +609,6 @@ export async function render(ctx) {
   }
   const paramCorp = Math.trunc(Number(param) || 0);
   corporationID = paramCorp || Math.trunc(Number(prefs().roadmapCorp) || 0) || 0;
-  ctx.setCrumbs([{ label: "Ship roadmap" }]);
+  ctx.setCrumbs([{ label: tr("Ship roadmap") }]);
   await draw(ctx.fresh);
 }

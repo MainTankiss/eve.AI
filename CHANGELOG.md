@@ -3,6 +3,11 @@
 Newest first. The Docker add-on keeps the upstream version number (0.2.152);
 the Windows launcher package adds a fourth number for its own releases.
 
+## Unreleased: dashboard language selection
+
+- Switch between English and Simplified Chinese in the dashboard. English remains the default. The browser remembers the selection when storage is available.
+- Translated the built-in guide, controls and known status messages. Game names, chat, commands and CSV exports retain their original values.
+
 ## Unreleased: clean-tree test environment fixes
 
 - `addons/playerbots/dashboard/package.json` (new): declares `"type": "module"` so dashboard sources parse as ESM even when a CommonJS `package.json` exists in an ancestor directory — the dashboard tests were failing with syntax errors under such trees.

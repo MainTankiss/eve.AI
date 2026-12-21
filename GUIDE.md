@@ -457,6 +457,17 @@ nearest free one.
 
 ## The dashboard
 
+### Dashboard language
+
+The dashboard opens in English by default. Choose **简体中文** in the top bar
+to switch to Simplified Chinese, or **English** to switch back. The page
+reloads on the current route and remembers your choice in this browser
+when local storage is available. Save or discard pending edits first.
+
+Ship, module and character names, chat, commands and CSV columns keep their
+original text. If the Chinese dictionary cannot load, the dashboard opens
+in English.
+
 ### Pages and access
 
 The add-on serves the playerbot dashboard without login on port

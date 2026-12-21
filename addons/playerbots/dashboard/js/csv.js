@@ -1,3 +1,6 @@
+import { translator } from "./i18n.js";
+const tr = translator("csv");
+
 // CSV downloads of what a page lists, built in the browser.
 
 import { getJSON } from "./api.js";
@@ -41,7 +44,7 @@ export async function fetchAll(path, query) {
     rows.push(...(data.rows || []));
     if (!(data.rows || []).length) break;
   }
-  if (total > MAX_ROWS) toast(`Exported the first ${MAX_ROWS.toLocaleString("en-US")} of ${total.toLocaleString("en-US")} rows.`);
+  if (total > MAX_ROWS) toast(tr("Exported the first {0} of {1} rows.", MAX_ROWS.toLocaleString("en-US"), total.toLocaleString("en-US")));
   return rows;
 }
 
