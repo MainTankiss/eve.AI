@@ -479,6 +479,12 @@
       "sourceSha256": "333e017b5d33ccb35e65fe1f1d8102c491834f59c60e4582a42ba6a5551068e0",
       "overlaySha256": "333e017b5d33ccb35e65fe1f1d8102c491834f59c60e4582a42ba6a5551068e0"
     },
+    "server/src/services/fleets/fleetObjectHandlerService.js": {
+      "baseSha256": "87115f9522803bd4d6803329a8e17b6f92fa5df9f5ea044a901bbdf92a13cbc1",
+      "sourceSha256": "8770cc0aa3abfdbdf18ed50555d4f024bd3ef659bba735f39ede964eee5afd5f",
+      "overlaySha256": "8770cc0aa3abfdbdf18ed50555d4f024bd3ef659bba735f39ede964eee5afd5f",
+      "subsystem": "fleets"
+    },
     "server/src/services/fleets/fleetRuntime.js": {
       "baseSha256": "ba51d3e7513477c93659e67b8584d855c7115c45b7571131395e070a02b61bd4",
       "sourceSha256": "9e6e8ad051e903f0dd9819d241f4981d23975657755c7b81159f13612b6018f4",
