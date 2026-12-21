@@ -2752,7 +2752,7 @@ async function sellMiningOutput(operation, bot, stationID = operation.homeStatio
       botOwnerIDs: typeof economy.getBotOwnerIDs === "function" ? economy.getBotOwnerIDs() : new Set(),
       stationIsJita: economy.isJitaStation,
       fallbackBid: bid && bid.price,
-      basePrice: itemType.basePrice,
+      basePrice: require("./playerBotUnitBasePrice")(itemType),
     };
     const plan = economy.getListingPlanningPrice(listingOptions);
     if (!plan.ready) {
@@ -4589,7 +4589,7 @@ function getRequiredUpgradeBalance(rung, _bot = null, _preferredStationID = 0, p
     if (!(unitFairPrice > 0) && registry && typeof registry.resolveItemByTypeID === "function") {
       try {
         const itemType = registry.resolveItemByTypeID(numericTypeID);
-        unitFairPrice = Number(itemType && itemType.basePrice) || 0;
+        unitFairPrice = require("./playerBotUnitBasePrice")(itemType);
       } catch (_) {
         unitFairPrice = 0;
       }

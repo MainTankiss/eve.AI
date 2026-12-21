@@ -654,6 +654,11 @@ function getDashboardTaskSummary() {
   return { total, byStatus, byKind, byCharacter };
 }
 
+// The stored task itself, not a copy: read a few fields at once, then drop it.
+function peekTask(taskID) {
+  return readQueueTask(readQueue(), taskID);
+}
+
 function getTask(taskID) {
   return cloneTask(readQueueTask(readQueue(), taskID));
 }
@@ -1375,6 +1380,7 @@ module.exports = {
   enqueueTasks,
   failTask,
   getTask,
+  peekTask,
   getDashboardTaskSummary,
   listTasks,
   findActiveRouteTask,

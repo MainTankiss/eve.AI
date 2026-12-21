@@ -203,12 +203,20 @@ function readBots() {
     : {};
 }
 
+// Moves when a character's name or corporation changes, the only character
+// fields a roster entry copies; without that version, on every character write.
+function characterIdentityGeneration(store) {
+  if (!store || typeof store.getTableWriteGeneration !== "function") return null;
+  const { getCharacterIdentityVersion } = require("../character/characterState");
+  return typeof getCharacterIdentityVersion === "function"
+    ? getCharacterIdentityVersion() : store.getTableWriteGeneration("characters");
+}
+
 let identityDirectoryCache = null;
 function identityDirectory() {
   if (!botProfilesCache) loadBotProfiles();
   const store = require("../../gameStore");
-  const generation = typeof store.getTableWriteGeneration === "function"
-    ? store.getTableWriteGeneration("characters") : null;
+  const generation = characterIdentityGeneration(store);
   const characters = typeof store.readShared === "function"
     ? store.readShared("characters", "/")
     : store.read("characters", "/");
@@ -219,7 +227,7 @@ function identityDirectory() {
     return identityDirectoryCache;
   }
   const profiles = botProfilesCache;
-  const bots = hydrateBotProfiles(profiles, true);
+  const bots = getPlanningRoster();
   const owners = new Set();
   const byExactName = new Map();
   for (const bot of bots) {
@@ -293,8 +301,7 @@ function hydrateBotProfiles(profiles, freeze) {
 function getPlanningRoster() {
   let store = null;
   try { store = require("../../gameStore"); } catch (_) { store = null; }
-  const hasGenFn = Boolean(store && typeof store.getTableWriteGeneration === "function");
-  const charsGen = hasGenFn ? store.getTableWriteGeneration("characters") : null;
+  const charsGen = characterIdentityGeneration(store);
   const hasWriteGen = Number.isFinite(charsGen);
   const charsRead = hasWriteGen
     ? (typeof store.readShared === "function"
@@ -333,6 +340,22 @@ function getPlanningRoster() {
   planningRosterCacheHasCharsRoot = hasCharsRoot;
   planningRosterCacheCharsRoot = charsRoot;
   return planningRosterCache;
+}
+
+// A saved profile changes one roster entry. Claiming and releasing a task saves
+// the pilot each time, so the lists get that entry replaced, not a rebuild.
+function replaceLoadedProfile(index, profile) {
+  const roster = getPlanningRoster();
+  const [bot] = hydrateBotProfiles([profile], true);
+  const namesHold = botNameIndexCache?.roster === roster && roster[index].characterName === bot.characterName;
+  botProfilesCache = botProfilesCache.with(index, profile);
+  // Spread first: with() on a frozen array takes V8's slow path (55 us against 1).
+  planningRosterCache = Object.freeze([...roster].with(index, bot));
+  planningRosterCacheProfiles = botProfilesCache;
+  if (namesHold) {
+    botNameIndexCache.profiles = botProfilesCache;
+    botNameIndexCache.roster = planningRosterCache;
+  }
 }
 
 function getBotCount() {
@@ -389,9 +412,15 @@ function saveBotWithRepo(record, options = {}, repo) {
   if (!result.success) {
     throw new Error(result.errorMsg || "PLAYERBOT_WRITE_FAILED");
   }
-  botProfilesCache = null;
-  botProfilesByCharacterID?.set(characterID, Object.freeze({ ...record }));
-  planningRosterCache = null;
+  const profile = Object.freeze({ ...record });
+  const index = botProfilesCache ? botProfilesCache.indexOf(botProfilesByCharacterID.get(characterID)) : -1;
+  if (index >= 0) {
+    replaceLoadedProfile(index, profile);
+  } else {
+    botProfilesCache = null;
+    planningRosterCache = null;
+  }
+  botProfilesByCharacterID?.set(characterID, profile);
   planningRosterCacheAt = 0;
   if (options.rosterMembershipChanged === true && !creatingRosterSeedBot) {
     rosterSeedContextVersion += 1;
@@ -1160,11 +1189,12 @@ function fastResolveBot(normalized) {
   if (!botProfilesCache) loadBotProfiles();
   if (!botNameIndexCache || botNameIndexCache.profiles !== botProfilesCache) {
     const byName = new Map();
-    for (const bot of hydrateBotProfiles(botProfilesCache, false)) {
+    const roster = getPlanningRoster();
+    for (const bot of roster) {
       const lowerName = typeof bot.characterName === "string" ? bot.characterName.toLocaleLowerCase() : "";
       if (lowerName) byName.set(lowerName, byName.has(lowerName) ? 0 : Number(bot.characterID) || 0);
     }
-    botNameIndexCache = { profiles: botProfilesCache, byName };
+    botNameIndexCache = { profiles: botProfilesCache, roster, byName };
   }
   const characterID = botNameIndexCache.byName.get(normalized);
   if (!characterID) return null;
