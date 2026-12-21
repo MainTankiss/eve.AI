@@ -117,6 +117,7 @@ const deps = {
   droneRuntime: lazy("../drone/droneRuntime"),
   worldData: lazy("../../space/worldData"),
   logger: lazy("../../utils/logger"),
+  featureLog: lazy("./playerBotFeatureLog"),
 };
 
 function warn(message) {
@@ -164,6 +165,9 @@ function normalizeDoctrine(raw) {
   const fits = blankFits();
   for (const key of TYPE_KEYS) fits[key] = positive(raw.fits && raw.fits[key]);
   const selected = Array.isArray(raw.botIDs) ? [...new Set(raw.botIDs.map(positive).filter(Boolean))].slice(0, 500) : null;
+  const minSkills = Array.isArray(raw.minSkills)
+    ? raw.minSkills.map((entry) => ({ skillID: positive(entry && entry.skillID), level: positive(entry && entry.level) })).filter((e) => e.skillID && e.level)
+    : [];
   return {
     commanderID,
     fleetType: TYPE_KEYS.includes(raw.fleetType) ? raw.fleetType : "",
@@ -172,6 +176,8 @@ function normalizeDoctrine(raw) {
     active: raw.active === true && TYPE_KEYS.includes(raw.fleetType),
     cap: positive(raw.cap) || null,
     botIDs: selected && selected.length ? selected : null,
+    minSkills,
+    minFit: positive(raw.minFit) || null,
     updatedAt: String(raw.updatedAt || ""),
   };
 }
@@ -1302,10 +1308,16 @@ function refitFor(doctrine, bot, state, previous) {
   if (result && result.success) {
     state.note = `Fetching a ${typeDef(fleetType).label.toLowerCase()} ship: ${String(result.message || "").slice(0, 160)}`;
     state.refitError = "";
+    deps.featureLog().note("fleet-prep", "refit-started", `${bot.characterName} refit for ${fleetType} (fitting ${fittingID || "default"})`);
     return result;
   }
   state.refitError = String(result && result.message || "The refit could not start.").slice(0, 200);
   return null;
+}
+
+function logFitCheck(bot, fleetType, fittingID, fit) {
+  deps.featureLog().note("fleet-prep", fit.ok ? "fit-checked-ok" : "fit-checked-fail",
+    `${bot.characterName} ${fleetType} (fitting ${fittingID || "default"}): ${fit.reason}`);
 }
 
 function reconcileBot(botID, doctrine) {
@@ -1637,6 +1649,7 @@ async function advanceFleetDuty(operation, bot, kit) {
     const fit = shipFitsJob(bot, fleetType, fittingID);
     operation.fitCheckedAtMs = Date.now();
     operation.fitNote = fit.reason;
+    logFitCheck(bot, fleetType, fittingID, fit);
     if (!fit.ok) {
       if (spaceState().inSpace && !spaceState().busy) {
         const attached = deps.space().getActorSpace(bot);
@@ -2900,6 +2913,12 @@ function runCommand(body = {}) {
     }
     doctrine.fits[type] = fittingID;
     doctrine.fitSpend[type] = spendCap(args.maxSpend);
+    if (positive(args.minFit) === fittingID) doctrine.minFit = fittingID;
+    if (Array.isArray(args.minSkills) && args.minSkills.length) {
+      const parsed = parseSkillsArg(args.minSkills);
+      if (parsed === null) return fail("Choose skills as skillID:level, comma-separated.");
+      doctrine.minSkills = parsed;
+    }
     saveDoctrine(doctrine);
     for (const botID of fleet ? selectedBots(doctrine, fleet) : []) memberState(botID).refitAttempts = 0;
     return { success: true, message: fittingID ? `${FLEET_TYPES[type].label} fleets use saved fitting ${fittingID}.` : `${FLEET_TYPES[type].label} fleets use the built-in fit.`, doctrine };
@@ -2910,6 +2929,8 @@ function runCommand(body = {}) {
     doctrine.active = true;
     doctrine.botIDs = toBotIDs(args.botIDs);
     doctrine.cap = positive(args.cap) || null;
+    if (Array.isArray(args.minSkills)) doctrine.minSkills = args.minSkills;
+    if (positive(args.minFit)) doctrine.minFit = positive(args.minFit);
     saveDoctrine(doctrine);
     for (const botID of selectedBots(doctrine, fleet)) {
       const state = memberState(botID);
@@ -2958,11 +2979,36 @@ function runCommand(body = {}) {
   return fail("Unknown fleet command.");
 }
 
+function parseSkillsArg(value) {
+  if (!value || typeof value !== "string") return [];
+  const entries = [];
+  for (const part of value.split(/[\s,;]+/).filter(Boolean)) {
+    const match = part.match(/^(\d+):(\d+)$/);
+    if (!match) return null;
+    const skillID = positive(match[1]);
+    const level = positive(match[2]);
+    if (skillID && level) entries.push({ skillID, level });
+  }
+  return entries;
+}
+
+function parseFitArg(value) {
+  const id = positive(value);
+  if (!id) return null;
+  const saved = require("../../_secondary/fitting/fittingStore").findFittingByID(id);
+  if (!saved) return null;
+  return id;
+}
+
 function advertiseFromChat(commanderID, options = {}) {
   const { id, error } = resolveCommanderFleet(commanderID);
   if (error) return error;
   let fleetType = "";
   let cap = positive(options.cap) || 0;
+  const minSkills = parseSkillsArg(options.minSkills);
+  if (options.minSkills && !minSkills) return fail("Choose skills as skillID:level, comma-separated.");
+  const minFit = parseFitArg(options.minFit);
+  if (options.minFit && !minFit) return fail(`Saved fitting ${options.minFit} was not found.`);
   for (const word of String(options.types || "").toLowerCase().split(/[\s,+]+/).filter(Boolean)) {
     const type = TYPE_KEYS.includes(word) ? word : TYPE_ALIASES[word] || "";
     if (type) {
@@ -2978,7 +3024,9 @@ function advertiseFromChat(commanderID, options = {}) {
   if (!fleetType) return fail("Choose mining, combat, hauling or escort.");
   const set = runCommand({ commanderID: id, action: "set-type", args: { fleetType } });
   if (!set.success) return set;
-  return runCommand({ commanderID: id, action: "start", args: cap ? { cap } : {} });
+  const startArgs = { minSkills, minFit };
+  if (cap) startArgs.cap = cap;
+  return runCommand({ commanderID: id, action: "start", args: startArgs });
 }
 
 function fitFromChat(commanderID, options = {}) {

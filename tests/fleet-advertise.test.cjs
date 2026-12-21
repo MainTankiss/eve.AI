@@ -76,6 +76,9 @@ function world(overrides = {}) {
   const state = { inSpace: false, busy: false };
   const fleetHangarItems = [];
   let fleetAccess = true;
+  const fittingStore = { rows: new Map([[4242, { fittingID: 4242, name: "Fleet Venture", shipTypeID: 32880 }]]) };
+  fittingStore.findFittingByID = (id) => fittingStore.rows.get(Number(id)) || null;
+  fittingStore.getOwnerFittings = (ownerID) => (ownerID === FC ? Object.fromEntries(fittingStore.rows) : {});
 
   const services = {
     "../fleets/fleetRuntime": {
@@ -216,10 +219,7 @@ function world(overrides = {}) {
     "../../space/runtime": { getSceneForSession: () => scene },
     "../../space/runtime/moduleActivationEffectRecord": { resolveDefaultActivationEffect: () => null },
     "../mining/miningNpcOperations": { resolveAvailableMineableTargetEntries: () => [] },
-    "../../_secondary/fitting/fittingStore": {
-      findFittingByID: (id) => (Number(id) === 4242 ? { fittingID: 4242, name: "Fleet Venture", shipTypeID: 32880 } : null),
-      getOwnerFittings: (ownerID) => (ownerID === FC ? { 4242: { fittingID: 4242, name: "Fleet Venture", shipTypeID: 32880 } } : {}),
-    },
+    "../../_secondary/fitting/fittingStore": fittingStore,
     "../station/repairRuntime": {
       buildRepairQuotesForSelection: (session, [shipID]) => ({
         success: true,
@@ -266,7 +266,7 @@ function world(overrides = {}) {
   const bot = bots.get(BOT);
   return {
     runtime, calls, rows, bots, fleet, fleets, characters, fcSession, botSession, operations, items, fcEntity, botEntity, rat,
-    dynamicEntities, visible, locked, state, fleetHangarItems, kit, duty, bot, scene,
+    dynamicEntities, visible, locked, state, fleetHangarItems, kit, duty, bot, scene, fittingStore,
     setFleetAccess(value) { fleetAccess = value; },
     // Values made inside the sandbox have its own Array and Object; copy
     // them out so deepEqual compares structure only.
@@ -337,5 +337,65 @@ test("a refused fitting leaves the doctrine and refit counters alone", () => {
   const stored = plain(w.rows.get(`_playerBotFleetDoctrine_${FC}`).playerBotFleetDoctrine);
   assert.ok(!stored.fits?.mining, "the refused fitting is not saved");
   assert.equal(w.runtime._testing.memberState(BOT).refitAttempts, 9);
+});
+
+test("the advertise command parses skill requirements as skillID:level pairs", () => {
+  const w = world();
+  const result = w.runtime.advertiseFromChat(FC, { types: "mining", minSkills: "1234:5, 5678:3" });
+  assert.equal(result.success, true);
+  const stored = plain(w.rows.get(`_playerBotFleetDoctrine_${FC}`).playerBotFleetDoctrine);
+  assert.deepEqual(stored.minSkills, [
+    { skillID: 1234, level: 5 },
+    { skillID: 5678, level: 3 },
+  ]);
+});
+
+test("the advertise command rejects malformed skill requirements", () => {
+  const w = world();
+  const result = w.runtime.advertiseFromChat(FC, { types: "mining", minSkills: "1234, 5678:3" });
+  assert.equal(result.success, false);
+  assert.match(result.message, /Choose skills as skillID:level, comma-separated\./);
+});
+
+test("the advertise command accepts an optional minimum fitting", () => {
+  const w = world();
+  w.fittingStore.rows.set(4242, { fittingID: 4242, shipTypeID: 28606 });
+  const result = w.runtime.advertiseFromChat(FC, { types: "combat", minFit: 4242 });
+  assert.equal(result.success, true);
+  const stored = plain(w.rows.get(`_playerBotFleetDoctrine_${FC}`).playerBotFleetDoctrine);
+  assert.equal(stored.minFit, 4242);
+});
+
+test("the advertise command rejects a fitting that does not exist", () => {
+  const w = world();
+  const result = w.runtime.advertiseFromChat(FC, { types: "combat", minFit: 9999 });
+  assert.equal(result.success, false);
+  assert.match(result.message, /Saved fitting 9999 was not found\./);
+});
+
+test("set-fit stores the minimum fit when it matches the chosen fitting", () => {
+  const w = world();
+  w.fittingStore.rows.set(4242, { fittingID: 4242, shipTypeID: 28606 });
+  const result = w.runtime.runCommand({
+    commanderID: FC,
+    action: "set-fit",
+    args: { fleetType: "combat", fittingID: 4242, minFit: 4242 },
+  });
+  assert.equal(result.success, true);
+  const stored = plain(w.rows.get(`_playerBotFleetDoctrine_${FC}`).playerBotFleetDoctrine);
+  assert.equal(stored.minFit, 4242);
+});
+
+test("set-fit ignores a minFit that does not match the fitting being set", () => {
+  const w = world();
+  w.fittingStore.rows.set(4242, { fittingID: 4242, shipTypeID: 28606 });
+  const result = w.runtime.runCommand({
+    commanderID: FC,
+    action: "set-fit",
+    args: { fleetType: "combat", fittingID: 4242, minFit: 5555 },
+  });
+  assert.equal(result.success, true);
+  const stored = plain(w.rows.get(`_playerBotFleetDoctrine_${FC}`).playerBotFleetDoctrine);
+  assert.ok(!stored.minFit, "the mismatched minFit is not stored");
 });
 

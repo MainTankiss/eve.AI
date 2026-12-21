@@ -126,4 +126,69 @@ function mayAcceptInvite(bot, inviterCharacterID) {
   try { return deps.deals().isPartner(botCorp, inviterCorp) === true; } catch (_) { return false; }
 }
 
-module.exports = { fleetUp, changeFit, styleFor, mayAcceptInvite, _testing: { deps, styles } };
+// Check whether a bot meets the advert's skill/fitting requirements.
+function canJoinAdvert(bot, advert) {
+  if (!bot || !advert) return false;
+
+  const requiredSkills = Array.isArray(advert.requiredSkills) ? advert.requiredSkills : [];
+  const requiredFittingID = advert.requiredFittingID ? positive(advert.requiredFittingID) : 0;
+
+  let skillRequirements = requiredSkills.map((entry) => {
+    const id = positive(entry && entry[0]);
+    const level = positive(entry && entry[1]);
+    return [id, level];
+  }).filter(([id, level]) => id && level > 0 && level <= 5);
+
+  // Expand a fitting requirement into its skill prerequisites if present.
+  if (requiredFittingID) {
+    try {
+      const fitSkills = require("./playerBotFitSkills");
+      const typeIDs = [];
+      try {
+        const fitting = require("../fitting/liveFittingState");
+        const items = fitting.getFittingItems(requiredFittingID);
+        if (Array.isArray(items)) {
+          for (const item of items) {
+            const tid = positive(item && item.typeID);
+            if (tid) typeIDs.push(tid);
+          }
+        }
+      } catch (_) { /* fitting data unavailable */ }
+
+      if (typeIDs.length) {
+        const stepPlan = fitSkills.requiredSkillsRecursive(typeIDs);
+        for (const [skillID, targetLevel] of stepPlan) {
+          const existing = skillRequirements.find(([id]) => id === skillID);
+          if (existing) {
+            if (targetLevel > existing[1]) existing[1] = targetLevel;
+          } else {
+            skillRequirements.push([skillID, targetLevel]);
+          }
+        }
+      }
+    } catch (_) { /* skill expansion failed */ }
+  }
+
+  if (!skillRequirements.length) return true; // no gate
+
+  // Check trained skill levels.
+  const characterID = positive(bot.characterID);
+  if (!characterID) return false;
+
+  try {
+    const skillState = require("../skills/skillState");
+    const getSkillMap = skillState.getCachedCharacterSkillMap || skillState.getCharacterSkillMap;
+    const map = getSkillMap(characterID);
+    if (!map) return false;
+
+    return skillRequirements.every(([skillID, minLevel]) => {
+      const record = map.get ? map.get(skillID) : map[skillID];
+      const trained = Number(record && (record.trainedSkillLevel ?? record.skillLevel)) || 0;
+      return trained >= minLevel;
+    });
+  } catch (_) {
+    return false; // skill check failed
+  }
+}
+
+module.exports = { fleetUp, changeFit, styleFor, mayAcceptInvite, canJoinAdvert, _testing: { deps, styles } };

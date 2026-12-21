@@ -40,6 +40,8 @@ const { getCharacterSetting } = require(path.join(
   "../character/characterSettingsState",
 ));
 const FLEET = require(path.join(__dirname, "./fleetConstants"));
+const MAX_ADVERT_SKILL_REQUIREMENTS = 10;
+const MAX_ADVERT_SKILL_LEVEL = 5;
 const { getFleetSetupByName } = require(path.join(
   __dirname,
   "./fleetSetupRuntime",
@@ -210,6 +212,37 @@ function normalizeAdvertEntitySet(values) {
     nextValues.add(value);
   }
   return nextValues;
+}
+
+function normalizeAdvertSkillRequirements(values) {
+  const entries = Array.isArray(values)
+    ? values
+    : extractDictEntries(values).length > 0
+      ? extractDictEntries(values).map((entry) => unwrapMarshalValue(entry) === "value" ? entry.value : entry)
+      : [];
+  const nextValues = [];
+  for (const entry of entries) {
+    if (nextValues.length >= MAX_ADVERT_SKILL_REQUIREMENTS) {
+      break;
+    }
+    const source = entry && typeof entry === "object" && !Array.isArray(entry)
+      ? getMarshalObjectSource(entry)
+      : null;
+    const skillID = toOptionalInteger(source ? source.skillID : entry && entry[0], null);
+    const level = toInteger(source ? source.level : entry && entry[1], 0);
+    if (skillID == null || skillID <= 0 || level <= 0) {
+      continue;
+    }
+    nextValues.push([skillID, Math.min(level, MAX_ADVERT_SKILL_LEVEL)]);
+  }
+  return nextValues;
+}
+
+function cloneAdvertSkillRequirements(values) {
+  if (!Array.isArray(values)) {
+    return [];
+  }
+  return values.map((pair) => [pair[0], pair[1]]);
 }
 
 function clonePlainValue(value) {
@@ -419,6 +452,8 @@ function buildAdvertFromData(fleet, advertData = {}) {
     advertJoinLimit: source.advertJoinLimit == null
       ? null
       : Math.max(1, Math.min(FLEET.MAX_MEMBERS_IN_FLEET, toInteger(source.advertJoinLimit, 1))),
+    requiredSkills: normalizeAdvertSkillRequirements(source.requiredSkills),
+    requiredFittingID: toOptionalInteger(source.requiredFittingID, null),
   };
 }
 
@@ -430,6 +465,7 @@ function copyAdvert(advert) {
   return {
     ...advert,
     leader: advert.leader ? { ...advert.leader } : null,
+    requiredSkills: cloneAdvertSkillRequirements(advert.requiredSkills),
     public_allowedEntities: cloneSet(advert.public_allowedEntities),
     public_disallowedEntities: cloneSet(advert.public_disallowedEntities),
     membergroups_allowedEntities: cloneSet(advert.membergroups_allowedEntities),
@@ -3253,6 +3289,12 @@ module.exports = {
   _testing: {
     collectBroadcastRecipientSessions,
     shouldReceiveBroadcast,
+    buildAdvertFromData,
+    copyAdvert,
+    normalizeAdvertSkillRequirements,
+    cloneAdvertSkillRequirements,
+    MAX_ADVERT_SKILL_REQUIREMENTS,
+    MAX_ADVERT_SKILL_LEVEL,
     resetRuntimeCaches() {
       runtimeState.nextFleetSerial = 1;
       runtimeState.fleets.clear();

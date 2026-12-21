@@ -231,6 +231,9 @@ function world(overrides = {}) {
     "./playerBotFitPlanner": {
       buildFitPlan: () => ({ success: true, plan: { shipTypeID: 32880, moduleTypeIDs: [483, 483] } }),
     },
+    "./playerBotFeatureLog": {
+      note: (feature, event, text = "") => log("featureLog", feature, event, text),
+    },
   };
   const module = { exports: {} };
   vm.runInNewContext(fs.readFileSync(SOURCE, "utf8"), {

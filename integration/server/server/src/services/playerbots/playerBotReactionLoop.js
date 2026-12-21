@@ -36,6 +36,7 @@ function beat() {
   // Defense fleets for bot structures' reinforcement timers.
   if (state.ticks % 15 === 0) {
     try { require("./playerBotStructureDefenseRuntime").tickTimers(now); } catch (error) { state.lastError = `timers: ${error.message}`; }
+    try { require("./playerBotFleetAdvertRuntime").sweepFleetAdverts(); } catch (error) { state.lastError = `fleet adverts: ${error.message}`; }
   }
   // Salvage calls after cleared anomalies get a salvager.
   try { require("./playerBotSalvageRuntime").dispatch(now); } catch (error) { state.lastError = `salvage: ${error.message}`; }
