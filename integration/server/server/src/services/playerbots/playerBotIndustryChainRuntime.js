@@ -429,7 +429,7 @@ function priceOf(typeID) {
   if (cached && Date.now() - cached.at < PRICE_CACHE_MS) return cached.price;
   let price = 0;
   try { price = Number(deps.economy().getJitaReferencePrice(id)) || 0; } catch (_) { price = 0; }
-  if (!(price > 0)) price = Number((deps.registry().resolveItemByTypeID(id) || {}).basePrice) || 0;
+  if (!(price > 0)) price = require("./playerBotUnitBasePrice")(deps.registry().resolveItemByTypeID(id));
   memory.prices.set(id, { at: Date.now(), price });
   return price;
 }

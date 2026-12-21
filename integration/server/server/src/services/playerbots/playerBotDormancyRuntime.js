@@ -75,7 +75,8 @@ function quietTrip(work) {
   const taskID = work && work.routeTaskID;
   if (!taskID) return null;
   try {
-    const task = deps.tasks().getTask(taskID);
+    const tasks = deps.tasks();
+    const task = (tasks.peekTask || tasks.getTask)(taskID);
     const quiet = task && task.progress && task.progress.quiet;
     return quiet && Number(quiet.arriveAtMs) > 0 ? quiet : null;
   } catch (_) { return null; }

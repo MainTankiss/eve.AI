@@ -52,7 +52,7 @@ async function referenceUnitPrice(seller, typeID) {
   if (quote.success && quote.bestAsk) return Math.round(quote.bestAsk.price * SUPPLY_DISCOUNT * 100) / 100;
   if (quote.success && quote.bestBid) return Math.round(quote.bestBid.price * NO_ASK_MARKUP_OVER_BID * 100) / 100;
   const type = require("../inventory/itemTypeRegistry").resolveItemByTypeID(typeID);
-  return Math.max(0.01, Math.round((Number(type && type.basePrice) || 1) * 100) / 100);
+  return Math.max(0.01, Math.round((require("./playerBotUnitBasePrice")(type) || 1) * 100) / 100);
 }
 
 function findCreatedContractID(result) {

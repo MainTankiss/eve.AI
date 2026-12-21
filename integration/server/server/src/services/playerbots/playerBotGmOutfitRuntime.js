@@ -134,7 +134,7 @@ function partCounts(rung) {
 function priceOf(typeID) {
   let price = 0;
   try { price = Number(deps.economy().getJitaReferencePrice(typeID)) || 0; } catch (_) { price = 0; }
-  if (!(price > 0)) price = Number((deps.registry().resolveItemByTypeID(Number(typeID)) || {}).basePrice) || 0;
+  if (!(price > 0)) price = require("./playerBotUnitBasePrice")(deps.registry().resolveItemByTypeID(Number(typeID)));
   return price;
 }
 
