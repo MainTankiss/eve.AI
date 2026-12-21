@@ -1809,8 +1809,8 @@ async function stepPlan(cycle, bot) {
         // With no buyer, price against non-Jita sell offers or static base value
         // and post an outside-Jita sell order. This estimate is not revenue: the
         // cycle remains pending until the market authority records a fill.
-        let listingReference = Number(require("../inventory/itemTypeRegistry")
-          .resolveItemByTypeID(Number(definition.productTypeID))?.basePrice) || 0;
+        let listingReference = require("./playerBotUnitBasePrice")(require("../inventory/itemTypeRegistry")
+          .resolveItemByTypeID(Number(definition.productTypeID)));
         const outsideAsk = await trade.readBestAskOutsideJita(bot.characterName, Number(definition.productTypeID))
           .catch(() => ({ success: false }));
         if (outsideAsk.success && outsideAsk.bestAsk && Number(outsideAsk.bestAsk.price) > 0) {
@@ -1843,7 +1843,7 @@ async function stepPlan(cycle, bot) {
           productTypeID: Number(definition.productTypeID),
           productCategoryID: Number(productType.categoryID) || 0,
           productVolume: Number(productType.volume) || 0,
-          basePrice: Number(productType.basePrice) || 0,
+          basePrice: require("./playerBotUnitBasePrice")(productType),
           perRun,
           manufacturingTime: Number(manufacturing.time) || 0,
           blueprintCost,
@@ -2415,7 +2415,7 @@ async function stepSell(cycle, bot) {
       const regional = await getTrade().readRegionalMarketQuote(bot.characterName, cycle.productTypeID).catch(() => ({ success: false }));
       reference = regional.success && regional.bestAsk
         ? regional.bestAsk.price * LIST_UNDERCUT
-          : (Number(productType && productType.basePrice) || floor) * 1.1;
+          : (require("./playerBotUnitBasePrice")(productType) || floor) * 1.1;
     }
     const listPrice = roundIsk(Math.max(floor, reference));
     let listed = 0;

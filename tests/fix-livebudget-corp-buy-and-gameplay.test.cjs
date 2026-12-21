@@ -120,7 +120,7 @@ test("liveBudget configuration default, bounds validation, immediate ceiling rea
 
   // Dashboard & sidecar updates
   const viewSettings = fs.readFileSync(path.join(ADDON, "dashboard/js/view-settings.js"), "utf8");
-  assert.match(viewSettings, /\["liveBudget", "Live budget \(out of sight\)", null, 0, 25000, 1/);
+    assert.match(viewSettings, /\["liveBudget", tr\("Live budget \(out of sight\)"\), null, 0, 25000, 1/);
   assert.match(viewSettings, /field\[0\] !== "liveBudget" \|\| Object\.hasOwn\(saved, "liveBudget"\)/);
 
   const viewProcesses = fs.readFileSync(path.join(ADDON, "dashboard/js/view-processes.js"), "utf8");

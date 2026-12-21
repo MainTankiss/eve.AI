@@ -36,7 +36,7 @@ test("process view: steps per minute count the last 60 s only", () => {
 
 test("dashboard: the Processes page is wired and refreshes on its own", () => {
   const app = fs.readFileSync(path.join(__dirname, "../addons/playerbots/dashboard/js/app.js"), "utf8");
-  assert.match(app, /view: "processes", label: "Processes"/);
+  assert.match(app, /view: "processes", label: tr\("Processes"\)/);
   const server = fs.readFileSync(path.join(__dirname, "../addons/playerbots/dashboard-server.js"), "utf8");
   assert.match(server, /"\/api\/processes"/);
   assert.match(server, /"\/api\/brain-settings"/);

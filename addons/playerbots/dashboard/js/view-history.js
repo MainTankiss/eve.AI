@@ -1,3 +1,8 @@
+import { enumText } from "./i18n.js";
+import { serverMessage } from "./server-messages.js";
+import { translator, englishOnly } from "./i18n.js";
+const tr = translator("view-history");
+
 // History: the operation archive, newest first, with filters and details.
 
 import { getJSON } from "./api.js";
@@ -9,13 +14,13 @@ const state = { page: 0, pageSize: 50, status: "", kind: "", search: "", sort: "
 
 // Click a column to sort by it; click again to reverse (kroryan#52).
 const COLUMNS = [
-  ["updated", "Updated"], ["pilot", "Pilot"], ["operation", "Operation"], ["status", "Status"],
-  ["where", "Where"], ["step", "Last step"], ["isk", "ISK", "num"],
+  ["updated", tr("Updated")], ["pilot", tr("Pilot")], ["operation", tr("Operation")], ["status", tr("Status")],
+  ["where", tr("Where")], ["step", tr("Last step")], ["isk", "ISK", "num"],
 ];
 function headerCell([key, label, cls]) {
   const active = state.sort === key;
   const ariaSort = active ? (state.dir === "asc" ? "ascending" : "descending") : "none";
-  return `<th${cls ? ` class="${cls}"` : ""} aria-sort="${ariaSort}"><button type="button" class="th-sort${active ? " active" : ""}" data-sort="${key}" title="Sort by ${esc(label.toLowerCase())}">${esc(label)}<span class="th-arrow" aria-hidden="true">${active ? (state.dir === "asc" ? "▲" : "▼") : ""}</span></button></th>`;
+  return `<th${cls ? ` class="${cls}"` : ""} aria-sort="${ariaSort}"><button type="button" class="th-sort${active ? " active" : ""}" data-sort="${key}" title="${tr("Sort by {0}", esc(label === "ISK" ? label : label.toLowerCase()))}">${esc(label)}<span class="th-arrow" aria-hidden="true">${active ? (state.dir === "asc" ? "▲" : "▼") : ""}</span></button></th>`;
 }
 
 function statusClass(status) {
@@ -42,9 +47,9 @@ const draw = coalesce(async () => {
     const kinds = Object.entries(data.kindCounts || {}).sort();
     const kindLabels = data.kindLabels || {};
     replaceKeepingFocus($("hist-filters"), `
-      <input class="field" type="search" data-h="search" placeholder="Pilot, operation ID or action" value="${esc(state.search)}" class="minw-260" aria-label="Search operations">
-      <select class="field" data-h="status" aria-label="Status"><option value="">All statuses</option>${statuses.map(([value, count]) => `<option value="${esc(value)}"${value === state.status ? " selected" : ""}>${esc(value)} (${num(count)})</option>`).join("")}</select>
-      <select class="field" data-h="kind" aria-label="Operation type"><option value="">All operation types</option>${kinds.map(([value, count]) => `<option value="${esc(value)}"${value === state.kind ? " selected" : ""}>${esc(kindLabels[value] || value)} (${num(count)})</option>`).join("")}</select>`);
+      <input class="field" type="search" data-h="search" placeholder="${tr("Pilot, operation ID or action")}" value="${esc(state.search)}" class="minw-260" aria-label="${tr("Search operations")}">
+      <select class="field" data-h="status" aria-label="${tr("Status")}"><option value="">${tr("All statuses")}</option>${statuses.map(([value, count]) => `<option value="${esc(value)}"${value === state.status ? " selected" : ""}>${esc(enumText(value))} (${num(count)})</option>`).join("")}</select>
+      <select class="field" data-h="kind" aria-label="${tr("Operation type")}"><option value="">${tr("All operation types")}</option>${kinds.map(([value, count]) => `<option value="${esc(value)}"${value === state.kind ? " selected" : ""}>${esc(enumText(kindLabels[value] || value))} (${num(count)})</option>`).join("")}</select>`);
     const rows = data.rows || [];
     $("hist-table").innerHTML = `<div class="table-wrap"><table>
       <thead><tr>${COLUMNS.map(headerCell).join("")}<th></th></tr></thead>
@@ -53,15 +58,15 @@ const draw = coalesce(async () => {
         const proceeds = Number(op.proceeds) || 0;
         return `<tr>
         <td class="nowrap">${when(op.updatedAt) || "—"}</td>
-        <td><a href="#" data-pilot="${op.characterID}" class="link-strong"><strong>${esc(op.characterName || `Pilot ${op.characterID}`)}</strong></a><span class="sub">${corpLogo(op.corporationID, 14, "corp-logo inline")}${op.corporationTicker ? `[${esc(op.corporationTicker)}] ` : ""}${esc(op.corporationName || "")}</span></td>
-        <td><strong>${esc(op.kindLabel || op.kind)}</strong>${op.stageLabel ? `<span class="sub">${esc(op.stageLabel)}</span>` : ""}</td>
-        <td><span class="state ${statusClass(op.status)}">${esc(op.status)}</span></td>
-        <td>${esc(op.systemName || (op.systemID ? `System ${op.systemID}` : "—"))}${op.shipName ? `<span class="sub">${esc(op.shipName)}</span>` : ""}</td>
-        <td><span class="sub text-2 maxw-340" title="${esc(op.lastAction || op.lastError || "")}">${esc(op.lastAction || op.lastError || "—")}</span></td>
+        <td><a href="#" data-pilot="${op.characterID}" class="link-strong"><strong>${esc(op.characterName || tr("Pilot {0}", op.characterID))}</strong></a><span class="sub">${corpLogo(op.corporationID, 14, "corp-logo inline")}${op.corporationTicker ? `[${esc(op.corporationTicker)}] ` : ""}${esc(op.corporationName || "")}</span></td>
+        <td><strong>${esc(enumText(op.kindLabel || op.kind))}</strong>${op.stageLabel ? `<span class="sub">${esc(enumText(op.stageLabel))}</span>` : ""}</td>
+        <td><span class="state ${statusClass(op.status)}">${esc(enumText(op.status))}</span></td>
+        <td>${esc(op.systemName || (op.systemID ? tr("System {0}", op.systemID) : "—"))}${op.shipName ? `<span class="sub">${esc(op.shipName)}</span>` : ""}</td>
+        <td><span class="sub text-2 maxw-340" title="${esc(serverMessage(op.lastAction) || serverMessage(op.lastError) || "")}">${esc(serverMessage(op.lastAction) || serverMessage(op.lastError) || "—")}</span></td>
         <td class="num nowrap">${spent ? `<span class="isk-out">−${esc(isk(spent))}</span>` : ""}${spent && proceeds ? "<br>" : ""}${proceeds ? `<span class="isk-in">+${esc(isk(proceeds))}</span>` : ""}${!spent && !proceeds ? "—" : ""}</td>
-        <td><button class="btn small" type="button" data-op="${esc(op.operationID)}">${icon("info", { size: 16 })}<span>Details</span></button></td></tr>`;
+        <td><button class="btn small" type="button" data-op="${esc(op.operationID)}">${icon("info", { size: 16 })}<span>${tr("Details")}</span></button></td></tr>`;
       }).join("")}</tbody></table></div>
-      ${rows.length ? "" : emptyState("history", "No operations match these filters", state.search || state.status || state.kind ? "Try clearing a filter." : "Operations appear here as pilots start work.")}
+      ${rows.length ? "" : emptyState("history", tr("No operations match these filters"), state.search || state.status || state.kind ? tr("Try clearing a filter.") : tr("Operations appear here as pilots start work."))}
       ${pager(state.page, state.pageSize, Number(data.total) || 0, "hist")}`;
   }
 });
@@ -78,33 +83,33 @@ async function showOperation(operationID) {
     const history = Array.isArray(op.history) ? op.history : [];
     const spent = Number(row.spent ?? op.spent) || 0;
     const proceeds = Number(row.proceeds ?? op.proceeds) || 0;
-    const pilotName = row.characterName || op.characterName || (op.characterID ? `Pilot ${op.characterID}` : "—");
+    const pilotName = row.characterName || op.characterName || (op.characterID ? tr("Pilot {0}", op.characterID) : "—");
     const summary = [
-      ["Pilot", `${pilotName}${row.corporationName ? ` · ${row.corporationTicker ? `[${row.corporationTicker}] ` : ""}${row.corporationName}` : ""}`],
-      ["Job", row.kindLabel || op.kind || "—"],
-      ["Status", `${op.status || row.status || "—"}${row.stageLabel || op.stage ? ` · ${row.stageLabel || op.stage}` : ""}`],
-      ["Where", row.systemName || (op.systemID ? `System ${op.systemID}` : "—")],
-      ["Ship", row.shipName || "—"],
-      ["Started", op.createdAt || op.startedAt ? when(op.createdAt || op.startedAt) : "—"],
-      ["Updated", op.updatedAt ? when(op.updatedAt) : "—"],
+      [tr("Pilot"), `${pilotName}${row.corporationName ? ` · ${row.corporationTicker ? `[${row.corporationTicker}] ` : ""}${row.corporationName}` : ""}`],
+      [tr("Job"), enumText(row.kindLabel || op.kind) || "—"],
+      [tr("Status"), `${enumText(op.status || row.status) || "—"}${row.stageLabel || op.stage ? ` · ${enumText(row.stageLabel || op.stage)}` : ""}`],
+      [tr("Where"), row.systemName || (op.systemID ? tr("System {0}", op.systemID) : "—")],
+      [tr("Ship"), row.shipName || "—"],
+      [tr("Started"), op.createdAt || op.startedAt ? when(op.createdAt || op.startedAt) : "—"],
+      [tr("Updated"), op.updatedAt ? when(op.updatedAt) : "—"],
       ["ISK", spent || proceeds ? `${spent ? `−${isk(spent)}` : ""}${spent && proceeds ? " / " : ""}${proceeds ? `+${isk(proceeds)}` : ""}` : "—"],
-      ["Last step", row.lastAction || op.lastAction || "—"],
-      ...(op.lastError || row.lastError ? [["Last error", op.lastError || row.lastError]] : []),
+      [tr("Last step"), serverMessage(row.lastAction) || serverMessage(op.lastAction) || "—"],
+      ...(serverMessage(op.lastError) || serverMessage(row.lastError) ? [[tr("Last error"), serverMessage(op.lastError) || serverMessage(row.lastError)]] : []),
     ];
-    showDialog(`${row.kindLabel || op.kind || "Operation"} · ${pilotName}`, `
-      <div class="detail-grid">${summary.map(([label, value]) => `<div class="detail-row"><span>${esc(label)}</span><strong>${label === "Started" || label === "Updated" ? value : esc(value)}</strong></div>`).join("")}</div>
-      <h3 class="mt-16 mb-8">Steps (${num(history.length)})</h3>
-      <ol class="timeline">${history.slice().reverse().map((h) => `<li><time>${esc(h.at ? new Date(h.at).toLocaleString() : "")}</time> <strong>${esc(h.stage || "")}</strong><div>${esc(h.message || "")}</div></li>`).join("") || "<li class='muted'>No steps recorded.</li>"}</ol>
-      <details class="mt-14"><summary class="muted">Full record (${esc(op.operationID || operationID)})</summary>
+    showDialog(`${enumText(row.kindLabel || op.kind) || tr("Operation")} · ${pilotName}`, `
+      <div class="detail-grid">${summary.map(([label, value]) => `<div class="detail-row"><span>${esc(label)}</span><strong>${label === tr("Started") || label === tr("Updated") ? value : esc(value)}</strong></div>`).join("")}</div>
+      <h3 class="mt-16 mb-8">${tr("Steps ({0})", num(history.length))}</h3>
+      <ol class="timeline">${history.slice().reverse().map((h) => `<li><time>${esc(h.at ? new Date(h.at).toLocaleString() : "")}</time> <strong>${esc(enumText(h.stage || ""))}</strong><div>${esc(serverMessage(h.message) || "")}</div></li>`).join("") || `<li class='muted'>${tr("No steps recorded.")}</li>`}</ol>
+      <details class="mt-14"><summary class="muted">${tr("Full record ({0})", esc(op.operationID || operationID))}</summary>
         <div class="detail-grid mt-8">${fields.map((key) => `<div class="detail-row"><span>${esc(key)}</span><strong>${esc(raw(op[key]))}</strong></div>`).join("")}</div></details>`);
   } catch (error) {
-    showDialog("Operation", notice(esc(error.message), "error"));
+    showDialog(tr("Operation"), notice(esc(error.message), "error"));
   }
 }
 
 export async function render(ctx) {
   if (ctx.fresh || !$("hist-table")) {
-    $("view").innerHTML = `${pageHead("history", "History", "Every operation, live and archived, newest first. Click a column to sort by it.", `<button class="btn" type="button" id="hist-export" title="Download every operation matching these filters">${icon("download")}<span>Export CSV</span></button>`)}
+    $("view").innerHTML = `${pageHead("history", tr("History"), tr("Every operation, live and archived, newest first. Click a column to sort by it."), `<button class="btn" type="button" id="hist-export" title="${tr("Download every operation matching these filters")}">${icon("download")}<span>${tr("Export CSV")}</span></button>`)}
       <div class="panel"><div class="panel-body pt-14"><div class="toolbar" id="hist-filters"></div></div><div id="hist-table">${skeleton(1)}</div></div>`;
     $("hist-export").addEventListener("click", async (event) => {
       const button = event.currentTarget;
@@ -130,9 +135,9 @@ export async function render(ctx) {
           { label: "ISK earned", value: (r) => Number(r.proceeds) || 0 },
           { label: "Last step", value: (r) => r.lastAction || r.lastError },
         ], rows);
-        toast(`Downloaded ${num(rows.length)} operation${rows.length === 1 ? "" : "s"} as CSV.`, "good");
+        toast(tr("Downloaded {0} operation{1} as CSV.", num(rows.length), englishOnly(rows.length === 1 ? "" : "s")), "good");
       } catch (error) {
-        toast(`Could not export: ${error.message}`, "bad");
+        toast(tr("Could not export: {0}", error.message), "bad");
       } finally {
         button.disabled = false;
       }

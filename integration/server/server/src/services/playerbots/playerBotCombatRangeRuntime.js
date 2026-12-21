@@ -303,8 +303,9 @@ function pickAmmo(bot, attached, distance) {
 function loadEmptyWeapons(bot, session, shipID, distance = 15_000) {
   if (!bot || !session || !positive(shipID)) return 0;
   const characterID = positive(bot.characterID);
-  const ship = snapshotFor(bot, positive(shipID));
-  if (!ship) return 0;
+  // Built for the first empty weapon only: most calls find every weapon loaded,
+  // and a snapshot costs ~13 ms.
+  let ship;
   const modules = (deps.fitting().getFittedModuleItems(characterID, positive(shipID)) || [])
     .filter((module) => isWeapon(positive(module.typeID)));
   let loaded = 0;
@@ -312,6 +313,8 @@ function loadEmptyWeapons(bot, session, shipID, distance = 15_000) {
   const groups = new Map(); // one stack per charge type for each weapon kind
   for (const module of modules) {
     if (waiting.has(positive(module.itemID)) || loadedCharge(bot, positive(shipID), module)) continue;
+    if (ship === undefined) ship = snapshotFor(bot, positive(shipID));
+    if (!ship) return 0;
     const key = positive(module.typeID);
     if (!groups.has(key)) groups.set(key, chooseCharge(ammoOptions(bot, positive(shipID), module, ship), distance));
     const best = groups.get(key);

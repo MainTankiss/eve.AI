@@ -34,6 +34,37 @@ const {
 } = require("../solarSystemSceneLifecycle");
 const sceneFeatureHooks = require("../scene/sceneFeatureHooks");
 
+// Playerbots add-on: the gameplay tick cadence of a system with only bot
+// pilots in space (playerBotUnobservedScenePolicy.shouldTickScene). Without
+// the add-on every scene keeps the full cadence.
+const SCENE_CADENCE_SKIP = 0;
+const SCENE_CADENCE_FULL = 1;
+const SCENE_CADENCE_UNOBSERVED = 2;
+let unobservedScenePolicy;
+function sceneCadence(scene, now, spentMs) {
+  if (unobservedScenePolicy === undefined) {
+    try {
+      unobservedScenePolicy = require("../../../services/playerbots/playerBotUnobservedScenePolicy");
+    } catch (_error) {
+      unobservedScenePolicy = null;
+    }
+  }
+  if (!unobservedScenePolicy || typeof unobservedScenePolicy.shouldTickScene !== "function") {
+    return SCENE_CADENCE_FULL;
+  }
+  try {
+    if (!unobservedScenePolicy.isUnobservedBotScene(scene)) {
+      unobservedScenePolicy.shouldTickScene(scene, now, spentMs);
+      return SCENE_CADENCE_FULL;
+    }
+    return unobservedScenePolicy.shouldTickScene(scene, now, spentMs) === false
+      ? SCENE_CADENCE_SKIP
+      : SCENE_CADENCE_UNOBSERVED;
+  } catch (_error) {
+    return SCENE_CADENCE_FULL;
+  }
+}
+
 module.exports = {
 
 tick(wallclockNowMs) {
@@ -67,7 +98,27 @@ tick(wallclockNowMs) {
     outsideMs.structures += getMonotonicTimeMs() - segmentAt;
     let tickedSceneCount = 0;
     let hazardRecoveryBlocked = false;
+    let cadenceSkippedSceneCount = 0;
+    // What the unobserved scenes of this runtime tick have used so far, and
+    // when the one running now started (0: none is running).
+    let unobservedSceneWorkMs = 0;
+    let unobservedSceneStartedAtMs = 0;
     for (const scene of this.scenes.values()) {
+      if (unobservedSceneStartedAtMs > 0) {
+        unobservedSceneWorkMs += getMonotonicTimeMs() - unobservedSceneStartedAtMs;
+        unobservedSceneStartedAtMs = 0;
+      }
+      // A system with only bot pilots runs its gameplay tick once per
+      // interval, not every 100 ms; its clock still follows real time. Not
+      // asleep: its Destiny tick driver keeps its phase (no noteSceneAsleep).
+      const cadence = sceneCadence(scene, now, unobservedSceneWorkMs);
+      if (cadence === SCENE_CADENCE_SKIP) {
+        cadenceSkippedSceneCount += 1;
+        continue;
+      }
+      if (cadence === SCENE_CADENCE_UNOBSERVED) {
+        unobservedSceneStartedAtMs = getMonotonicTimeMs();
+      }
       segmentAt = getMonotonicTimeMs();
       try {
         require("../../../services/dungeon/siteHazardOutcomes").recoverForScene(scene);
@@ -156,6 +207,7 @@ tick(wallclockNowMs) {
       latenessMs: Math.max(0, actualIntervalMs - this._tickIntervalMs),
       sceneCount: this.scenes.size,
       tickedSceneCount,
+      cadenceSkippedSceneCount,
       collectedSceneCount: collectionSummary.collectedSystemIDs.length,
       subsystemMs: breakdown.subsystemMs,
       worstScene: breakdown.worstScene,

@@ -403,7 +403,8 @@ async function scheduleNavigationTask(taskID, dueAtMs = Date.now() + 1000) {
   const normalizedDueAtMs = Math.max(Date.now() + 1, Math.trunc(Number(dueAtMs)));
   const payload = { taskID: normalizedTaskID };
   try {
-    const task = require("./playerBotTaskRuntime").getTask(normalizedTaskID) || {};
+    const taskRuntime = require("./playerBotTaskRuntime");
+    const task = (taskRuntime.peekTask || taskRuntime.getTask)(normalizedTaskID) || {};
     const pilotID = Math.trunc(Number(task.characterID || (task.payload && task.payload.characterID) || (task.provider && task.provider.characterID)) || 0);
     if (pilotID > 0 && urgentPilot(pilotID)) payload.urgent = true;
   } catch (_) { /* not urgent */ }
@@ -419,7 +420,7 @@ async function ensureNavigationTask(taskID, dueAtMs = null) {
   if (!durableScheduler) throw new Error("PLAYERBOT_SCHEDULER_NOT_BOUND");
   const normalizedTaskID = String(taskID || "").trim().toUpperCase();
   const taskRuntime = require("./playerBotTaskRuntime");
-  const task = taskRuntime.getTask(normalizedTaskID);
+  const task = (taskRuntime.peekTask || taskRuntime.getTask)(normalizedTaskID);
   if (!task || task.kind !== "playerbot.space.route" || task.status !== "queued") {
     return { scheduled: false, reason: "task-not-queued" };
   }
@@ -546,7 +547,9 @@ async function handleNavigationJob(job = {}) {
     }
   } catch (_) { /* no hiring */ }
   const tasks = require("./playerBotTaskRuntime");
-  const queuedTask = tasks.getTask(taskID);
+  // Only its own fields are read below, some after the claim: a shallow copy keeps them as they are now.
+  const storedTask = (tasks.peekTask || tasks.getTask)(taskID);
+  const queuedTask = storedTask && { ...storedTask };
   const stalledUpdatedAtMs = checkStalledRouteMs(queuedTask, tasks);
   if (stalledUpdatedAtMs !== null) return await releaseStalledRouteDurable(queuedTask);
   const interruptions = require("./playerBotInterruptRuntime");

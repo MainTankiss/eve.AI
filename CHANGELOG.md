@@ -8,6 +8,20 @@ the Windows launcher package adds a fourth number for its own releases.
 - `integration/server/server/src/services/fleets/fleetObjectHandlerService.js` (new overlay): `Handle_Invite` previously rejected the invite with `FleetCandidateOffline` whenever the target character was missing from the live session registry, even when the character was a managed playerbot. The fix relaxes the guard: before throwing `FleetCandidateOffline`, it checks `playerBotRuntime.listBots()` and accepts the invite if the target is a managed bot, falling back to the session-registry rejection only when the invitee is neither in the registry nor a managed bot.
 - Covered by new `tests/fleet-invite-offline-guard.test.cjs` (managed bot missing from session registry → invite proceeds; unknown character missing from registry → invite rejected; character present in session registry → invite proceeds).
 - Refreshed `integration/manifest.json` checksums for the new overlay file.
+## Unreleased: 2000-bot server performance patches (task #88 step 2)
+
+- **playerBotRuntime.js:** batched task claims, cached bot lookups, cheaper corporation membership checks.
+- **playerBotUnobservedScenePolicy.js:** unobserved scene updates at reduced frequency; full updates only when a player can see.
+- **playerBotDormancyRuntime.js:** docked simulated work sleeps until it ends; watched or in-space bots stay online.
+- **playerBotCombatRangeRuntime.js:** charges cached; skill-based lock and drone range computed once per session.
+- **playerBotIndustryCycleRuntime.js:** buffered combat progress and profit saves; pending tier and duplicate-site checks show at once.
+- **tick.js:** buffered space updates; one pass per frame instead of per bot.
+- **playerBotUnitBasePrice.js (new):** unit price catalog for fast supply lookups without full market scans.
+- Refreshed `integration/manifest.json` checksums for all changed files plus the new catalog. Suite: 915 tests, 902 pass, 11 fail (environmental: missing `node_modules/picocolors` in the clean tree), 2 skipped.
+## Unreleased: dashboard language selection
+
+- Switch between English and Simplified Chinese in the dashboard. English remains the default. The browser remembers the selection when storage is available.
+- Translated the built-in guide, controls and known status messages. Game names, chat, commands and CSV exports retain their original values.
 
 ## Unreleased: clean-tree test environment fixes
 

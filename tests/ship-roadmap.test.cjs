@@ -443,10 +443,10 @@ test("proxy, private API and Monitor navigation are wired", () => {
   assert.ok(proxy.includes('"/api/ship-roadmap"'));
   assert.ok(proxy.includes('"/v1/dashboard/ship-roadmap"'));
   const app = file("addons/playerbots/dashboard/js/app.js");
-  assert.match(app, /view: "ship-roadmap", label: "Ship roadmap", icon: "ship", key: "m", group: "Monitor"/);
+  assert.match(app, /view: "ship-roadmap", label: tr\("Ship roadmap"\), icon: "ship", key: "m", group: tr\("Monitor"\)/);
   assert.ok(app.includes('"ship-roadmap": shipRoadmap'));
   assert.ok(app.includes('roadmap: "ship-roadmap"'));
-  assert.ok(!app.includes('view: "ship-roadmap", label: "Ship roadmap", icon: "ship", key: "m", group: "Manage"'));
+  assert.ok(!app.includes('view: "ship-roadmap", label: tr("Ship roadmap"), icon: "ship", key: "m", group: tr("Manage")'));
 });
 
 test("the roadmap view is CSP-safe and uses the scoped serve pattern", async () => {
