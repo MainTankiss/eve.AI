@@ -1933,7 +1933,7 @@
     "addons/playerbots/brain/life.js": "8869be234b1d1b26d658d070e3b3d74256abed9b46ba66824936bb52a53a60e5",
     "addons/playerbots/brain/memory.js": "b91d699be6d0de11c9477615ba6a35677606600685bc6d72d45ba445abe8a50d",
     "addons/playerbots/brain/prompts.js": "b41a2a51186110e45286512beb839999c76b6d7d4a9739d9e4376e0cdaf9f22d",
-    "addons/playerbots/brain/providers.js": "e58509b5b7fa1ff231ac7936db93bd7df2925df734d610e36eec6b761c666fa0",
+    "addons/playerbots/brain/providers.js": "d3d0c03b105a728cb2c7241ac480a7ebffac503588205892d00beeeffa2d7f16",
     "addons/playerbots/brain/README.md": "8aa8d85ca19cccab18053f9c49de83305d9797dc886ee9fbe16fa227fc5dae70",
     "addons/playerbots/compose.override.yaml": "157fc7d34777449493b0ade73603688d97f27a94b201e3d8f6fd2be21a8c2e4c",
     "addons/playerbots/dashboard/favicon.svg": "87ae4cb756791688a6df31e27db6d30b01930f6f87748f79a25f5d65c8986252",
